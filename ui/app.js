@@ -1286,7 +1286,33 @@ function _renderCardTab() {
 }
 
 
+// Crash guard: _renderLoreTab is async (fetch + analysis) and is called from
+// several places (open, ccs:card-updated after each tool call, session changes).
+// Overlapping calls each re-fetched the book and re-ran detectRecursion. Coalesce
+// them: at most one render in flight, plus one trailing re-render.
+let _loreRenderInFlight = false;
+let _loreRenderPending = false;
+
 async function _renderLoreTab() {
+    if (_loreRenderInFlight) {
+        _loreRenderPending = true;
+        return;
+    }
+    _loreRenderInFlight = true;
+    try {
+        await _renderLoreTabNow();
+    } catch (e) {
+        console.warn('[CCS] Lore tab render failed:', e);
+    } finally {
+        _loreRenderInFlight = false;
+        if (_loreRenderPending) {
+            _loreRenderPending = false;
+            _renderLoreTab();
+        }
+    }
+}
+
+async function _renderLoreTabNow() {
     const loreEl = el('ccs_lore_entries');
     const countEl = el('ccs_lore_count');
     if (!loreEl) return;
