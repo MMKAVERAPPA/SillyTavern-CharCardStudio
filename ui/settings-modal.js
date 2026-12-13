@@ -402,7 +402,13 @@ async function _importSession(e) {
             await app.detachCurrentSession();
 
             const store = lf.createInstance({ name: 'SillyTavern_CharCardStudio', storeName: 'sessions' });
-            await store.setItem(sessionKey(avatar), data);
+            try {
+                await store.setItem(sessionKey(avatar), data);
+            } catch (writeErr) {
+                // Don't leave the Studio without a session after detaching it.
+                try { await app.reloadStudioSession(); } catch (_) { /* best effort */ }
+                throw writeErr;
+            }
 
             // Switch the Studio to the imported session's kind and reload
             setSessionKind(isPersona ? 'persona' : 'character');
