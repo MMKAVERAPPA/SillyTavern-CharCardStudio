@@ -5,6 +5,14 @@
         <!-- ═══ Top Bar ═══ -->
         <div id="ccs_topbar" class="ccs-topbar">
             <div class="ccs-topbar-left">
+                <div id="ccs_kind_toggle" class="ccs-kind-toggle" role="radiogroup" aria-label="What are you building?">
+                    <button type="button" class="ccs-kind-btn active" data-kind="character" role="radio" aria-checked="true" title="Build or edit a character card (uses the selected character)">
+                        <i class="fa-solid fa-id-card"></i><span>Character</span>
+                    </button>
+                    <button type="button" class="ccs-kind-btn" data-kind="persona" role="radio" aria-checked="false" title="Design your own user persona (no character needed)">
+                        <i class="fa-solid fa-user-pen"></i><span>Persona</span>
+                    </button>
+                </div>
                 <select id="ccs_mode_select" class="ccs-mode-selector" title="Switch mode">
                     <option value="studio">✦ Studio</option>
                     <option value="janitor">🔄 JanitorAI Convert</option>

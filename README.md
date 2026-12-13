@@ -93,6 +93,8 @@ The Studio supports five isolated modes, each with its own chat history:
 | **Image Prompt** | Generate image prompts for SD, Flux, MJ, NAI, DALL-E |
 | **FictionLab** | Experimental fiction mode (coming soon) |
 
+Separately from these modes, the **Character / Persona** switch at the top left of the Studio chooses what you are building: a character card (the modes above), or your own user persona (see [Persona Mode](#-persona-mode)).
+
 ---
 
 ## 🎭 Studio Mode — Full Workflow
@@ -569,6 +571,19 @@ Reads your current SillyTavern character card and converts it for JanitorAI comp
 - **System prompt**: rewrites into JanitorAI Custom Instructions format.
 - **Creator Notes / System Prompt separation**: JanitorAI has different fields — the AI explains where each piece goes.
 - Flags anything that needs manual adjustment for JLLM context limits.
+
+---
+
+## 👤 Persona Mode
+
+Persona mode helps you design the persona **you** play, and saves it into SillyTavern's Persona Management.
+
+- **Switch:** click **Persona** in the Character / Persona toggle at the top left of the Studio. No character needs to be selected, and no character card is read or changed.
+- **Sessions:** persona drafts have their own session (stored as `persona_session_*`), separate from character sessions. Changing the character or chat in SillyTavern doesn't affect them. Click **Character** to go back to the selected character's session.
+- **Interview:** two phases. **Ideate** covers name, appearance, personality, background, skills, voice and roleplay style, and relationships or hooks, tracked as topics in the Concept tab. **Build** writes the persona fields as drafts you Apply: name, description (the text SillyTavern injects into the prompt), and an optional title. Character-only fields and tools (first message, scenario, example dialogue, greetings, lorebook writing, audits) are not used.
+- **World context (optional):** in the **Persona** tab, pick a World Info book (for example your setting lorebook). The interviewer reads its entries so the persona fits that world. The book is only read: in Persona mode the Lore tab shows it read-only, without create, edit or graph actions.
+- **Save as Persona:** in the **Persona** tab, check the fields, optionally choose an avatar image (otherwise SillyTavern's default avatar is used), optionally tick **Switch to this persona after saving**, and click **Save as Persona**. A new persona is created with a new avatar file. If a persona with the same name already exists, or this draft was already saved, the Studio asks before creating another one or updating it.
+- **Start a new persona draft** (bottom of the Persona tab) starts over with an empty draft. If the current draft was never saved as a persona, it asks first and then deletes that draft (and its chat); drafts already saved as personas are kept.
 
 ---
 

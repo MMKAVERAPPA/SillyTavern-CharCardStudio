@@ -99,13 +99,20 @@ export async function generateText(prompt, options = {}) {
     try {
         const ctx = getSTContext();
 
-        // Call ST's generateRaw with named parameters (the modern API)
-        const result = await ctx.generateRaw({
-            prompt,
-            systemPrompt,
-            responseLength: maxTokens,
-            prefill,
-            jsonSchema,
+        // Call ST's generateRaw with named parameters (the modern API, ST 1.13.2+).
+        // generateRaw takes no AbortSignal, so race it against our controller to make
+        // cancel return immediately (ST itself only aborts it on GENERATION_STOPPED).
+        const result = await new Promise((resolve, reject) => {
+            const onAbort = () => reject(new DOMException('Generation aborted', 'AbortError'));
+            if (controller.signal.aborted) return onAbort();
+            controller.signal.addEventListener('abort', onAbort, { once: true });
+            ctx.generateRaw({
+                prompt,
+                systemPrompt,
+                responseLength: maxTokens,
+                prefill,
+                jsonSchema,
+            }).then(resolve, reject).finally(() => controller.signal.removeEventListener('abort', onAbort));
         });
 
         return typeof result === 'string' ? result.trim() : String(result ?? '').trim();

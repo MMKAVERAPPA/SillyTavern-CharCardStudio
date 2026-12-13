@@ -5,8 +5,9 @@
 
 import {
     getSession, saveSession, resetCurrentSession,
-    updateSession, loadSession,
+    updateSession, loadSession, sessionKey, isPersonaKey, newPersonaSessionId,
 } from '../core/session.js';
+import { setSessionKind, setActivePersonaSessionId } from '../core/persona.js';
 import { showToast } from './toast.js';
 import { getCtx } from '../index.js';
 import { getAvailableProfiles, getUtilityProfileId, setUtilityProfileId } from '../core/api-router.js';
@@ -194,6 +195,9 @@ function _bindEvents() {
                     ctx.saveSettingsDebounced?.();
                 }
             } catch (_) { /* ok */ }
+            // Apply right away: style.css reads this flag (see "Theme palette").
+            if (enabled) document.documentElement.removeAttribute('data-ccs-theme');
+            else document.documentElement.setAttribute('data-ccs-theme', 'builtin');
             showToast(`Theme sync ${enabled ? 'enabled' : 'disabled'}`, 'info', 2000);
         });
     }
@@ -296,8 +300,9 @@ async function _updateStorageInfo() {
         let totalSize = 0;
 
         // localforage is globally available in ST
-        if (typeof localforage !== 'undefined') {
-            const store = localforage.createInstance({ name: 'SillyTavern_CharCardStudio', storeName: 'sessions' });
+        const lf = globalThis.localforage ?? SillyTavern?.libs?.localforage;
+        if (lf) {
+            const store = lf.createInstance({ name: 'SillyTavern_CharCardStudio', storeName: 'sessions' });
             const keys = await store.keys();
             count = keys.length;
 
@@ -377,14 +382,40 @@ async function _importSession(e) {
 
         // Import: use loadSession's path to restore the session
         // We write the data directly to the storage and reload
-        if (typeof localforage !== 'undefined') {
-            const store = localforage.createInstance({ name: 'SillyTavern_CharCardStudio', storeName: 'sessions' });
-            const key = `session_${data.characterAvatar || data.characterName || 'import'}`;
-            await store.setItem(key, data);
+        const lf = globalThis.localforage ?? SillyTavern?.libs?.localforage;
+        if (lf) {
+            // Persona sessions use their own key (persona_session_*); character
+            // sessions are keyed by the character avatar. Use the same keying
+            // as loadSession so the imported data is actually found.
+            const isPersona = data.sessionType === 'persona' || isPersonaKey(data.characterAvatar);
+            if (isPersona) {
+                if (!isPersonaKey(data.characterAvatar)) data.characterAvatar = newPersonaSessionId();
+                data.sessionType = 'persona';
+            } else if (!data.characterAvatar) {
+                data.characterAvatar = data.characterName || 'import';
+            }
+            const avatar = data.characterAvatar;
 
-            // Reload session
-            await loadSession(data.characterAvatar, data.characterName);
-            showToast(`Session imported for ${data.characterName || 'character'}!`, 'success');
+            // Detach the current session first, so a pending debounced save
+            // can't overwrite the imported data afterwards.
+            const app = await import('./app.js');
+            await app.detachCurrentSession();
+
+            const store = lf.createInstance({ name: 'SillyTavern_CharCardStudio', storeName: 'sessions' });
+            try {
+                await store.setItem(sessionKey(avatar), data);
+            } catch (writeErr) {
+                // Don't leave the Studio without a session after detaching it.
+                try { await app.reloadStudioSession(); } catch (_) { /* best effort */ }
+                throw writeErr;
+            }
+
+            // Switch the Studio to the imported session's kind and reload
+            setSessionKind(isPersona ? 'persona' : 'character');
+            if (isPersona) setActivePersonaSessionId(avatar);
+            await app.reloadStudioSession({ avatar: isPersona ? null : avatar });
+            if (!getSession()) await loadSession(avatar, data.characterName); // studio closed / fallback
+            showToast(`Session imported for ${data.characterName || (isPersona ? 'persona' : 'character')}!`, 'success');
 
             _updateSessionInfo();
 
@@ -449,8 +480,9 @@ async function _clearAllSessions() {
     }
 
     try {
-        if (typeof localforage !== 'undefined') {
-            const store = localforage.createInstance({ name: 'SillyTavern_CharCardStudio', storeName: 'sessions' });
+        const lf = globalThis.localforage ?? SillyTavern?.libs?.localforage;
+        if (lf) {
+            const store = lf.createInstance({ name: 'SillyTavern_CharCardStudio', storeName: 'sessions' });
             await store.clear();
             resetCurrentSession();
             showToast('All sessions deleted.', 'success');

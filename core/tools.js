@@ -7,13 +7,14 @@
  * Write operations are STAGED — they create drafts that the user must approve.
  */
 
-import { getSession, updateSession, hashString } from './session.js';
-import { getCtx } from './st-context.js'; // Bug E: was '../index.js' — broke circular chain
+import { getSession, updateSession, hashString, isPersonaSession } from './session.js';
+import { getCtx, getRawCardFields } from './st-context.js'; // Bug E: was '../index.js' — broke circular chain
 import { updatePillar, addWorldPillar, markPillarDoneByField, calculateProgress } from './pillars.js';
 import { getLorebookEntries, createLorebookEntry, updateLorebookEntry, deleteLorebookEntry, getLorebookTokenBudget } from './lorebook.js';
 import { enqueueCheck } from './background.js';
 import { addMemoryRule, removeMemoryRule } from './session-memory.js';
 import { pushFieldVersion } from './field-history.js';
+import { PERSONA_FIELD_KEYS, isPersonaField, getPersonaFields } from './persona.js';
 
 // ─── Field Name Mapping ─────────────────────────────────────────────────────
 
@@ -45,6 +46,14 @@ const ST_READ_TO_CCS = {
 };
 
 const VALID_FIELDS = new Set(Object.keys(CCS_TO_MERGE));
+
+/** Persona mode: tools that work without a character (no card or lorebook writes). */
+const PERSONA_TOOLS = new Set([
+  'ccs_write_field', 'ccs_read_field', 'ccs_update_pillar', 'ccs_batch_pillars',
+  'ccs_switch_phase', 'ccs_read_lore_entries', 'ccs_update_memory',
+  'ccs_write_brief', 'ccs_read_brief',
+]);
+const PERSONA_PHASES = ['ideate', 'build'];
 
 // ─── Tool Registry ──────────────────────────────────────────────────────────
 
@@ -220,6 +229,10 @@ export async function executeToolCall(call) {
   const session = getSession();
   const mode = session?.mode || 'studio';
 
+  if (isPersonaSession(session) && !PERSONA_TOOLS.has(call.name)) {
+    return { result: `Error: Tool "${call.name}" is not available in Persona mode. Available: ${[...PERSONA_TOOLS].join(', ')}` };
+  }
+
   if (mode !== 'studio' && call.name !== 'ccs_read_field') {
     return { result: `Error: Tool "${call.name}" is not available in ${mode} mode. Only ccs_read_field is allowed in read-only mode.` };
   }
@@ -243,8 +256,12 @@ export async function executeToolCall(call) {
 async function toolWriteField(params) {
   const { field, content, greeting_index } = params;
   console.log('[CCS] toolWriteField called:', field, 'content length:', content?.length);
-  
-  if (!field || !VALID_FIELDS.has(field)) {
+
+  if (isPersonaSession()) {
+    if (!field || !isPersonaField(field)) {
+      return { result: `Error: Invalid field "${field}" in Persona mode. Valid fields: ${Object.keys(PERSONA_FIELD_KEYS).join(', ')}` };
+    }
+  } else if (!field || !VALID_FIELDS.has(field)) {
     return { result: `Error: Invalid field "${field}". Valid fields: ${[...VALID_FIELDS].join(', ')}` };
   }
   if (!content) {
@@ -331,10 +348,23 @@ async function toolReadField(params) {
   let fields = params.fields || (params.field ? [params.field] : ['all']);
   if (typeof fields === 'string') fields = [fields];
 
+  // Persona mode: read the persona being designed (no character involved)
+  if (isPersonaSession()) {
+    const pf = getPersonaFields();
+    const readAllPersona = fields.includes('all');
+    const out = [];
+    for (const [field, key] of Object.entries(PERSONA_FIELD_KEYS)) {
+      if (!readAllPersona && !fields.includes(field)) continue;
+      const value = pf[key] || '';
+      out.push(`[${field}] (${value.length} chars):\n${value.substring(0, 3000) || '(empty)'}`);
+    }
+    return { result: out.join('\n\n') || `No such persona field. Valid: ${Object.keys(PERSONA_FIELD_KEYS).join(', ')}` };
+  }
+
   const ctx = getCtx();
   if (!ctx) return { result: 'Error: SillyTavern context not available.' };
 
-  const cardFields = ctx.getCharacterCardFields?.();
+  const cardFields = getRawCardFields(ctx);
   if (!cardFields) return { result: 'Error: No character loaded.' };
 
   const readAll = fields.includes('all');
@@ -466,7 +496,7 @@ async function toolBatchPillars(params) {
  */
 async function toolSwitchPhase(params) {
   const { phase, reason } = params;
-  const VALID_PHASES = ['ideate', 'build', 'lore', 'audit'];
+  const VALID_PHASES = isPersonaSession() ? PERSONA_PHASES : ['ideate', 'build', 'lore', 'audit'];
 
   if (!phase || !VALID_PHASES.includes(phase)) {
     return { result: `Error: phase must be one of: ${VALID_PHASES.join(', ')}` };
@@ -478,6 +508,11 @@ async function toolSwitchPhase(params) {
     lore:   'Lore — create and manage lorebook entries',
     audit:  'Audit — review card quality and structure',
   };
+
+  if (isPersonaSession()) {
+    PHASE_LABELS.ideate = 'Ideate — persona interview';
+    PHASE_LABELS.build = 'Build — write the persona fields';
+  }
 
   await updateSession({ phase });
 
@@ -544,7 +579,8 @@ async function toolReadLoreEntries(params) {
     }
 
     const lines = entries.map(e => {
-      const keyArr = Array.isArray(e.key) ? e.key : (e.key ? [e.key] : []);
+      const rawKeys = e.keys ?? e.key; // getLorebookEntries() normalizes to `keys`
+      const keyArr = Array.isArray(rawKeys) ? rawKeys : (rawKeys ? [rawKeys] : []);
       const keys = keyArr.join(', ') || 'none';
       const content = params.include_content !== false 
         ? `\n  Content: ${String(e.content).substring(0, 300)}` 
@@ -728,6 +764,24 @@ export async function applyDraftToCard(draftId) {
   }
   console.log('[CCS] Found draft:', draft.field, 'status:', draft.status);
 
+  // Persona mode: drafts are applied to the persona being designed (stored in
+  // the session) — never to an ST character. "Save as Persona" writes it to ST.
+  if (isPersonaSession(session)) {
+    const key = PERSONA_FIELD_KEYS[draft.field];
+    if (!key) {
+      console.error('[CCS] Not a persona field:', draft.field);
+      return false;
+    }
+    const personaFields = { ...getPersonaFields(session), [key]: String(draft.content ?? '').trim() };
+    draft.status = 'applied';
+    const patch = { cardDrafts: drafts, personaFields };
+    if (key === 'name') patch.characterName = personaFields.name;
+    await updateSession(patch);
+    markPillarDoneByField(draft.field, `Applied ${draft.tokenCount || '?'}t draft`);
+    document.dispatchEvent(new CustomEvent('ccs:card-updated'));
+    return true;
+  }
+
   const ctx = getCtx();
   if (!ctx) {
     console.error('[CCS] No ST context available');
@@ -744,7 +798,7 @@ export async function applyDraftToCard(draftId) {
 
   // Push the current value to history before applying the draft
   try {
-    const stFields = ctx.getCharacterCardFields() || {};
+    const stFields = getRawCardFields(ctx) || {};
     const stKey = Object.keys(ST_READ_TO_CCS).find(k => ST_READ_TO_CCS[k] === draft.field);
     let currentValue = '';
     if (draft.field === 'alternate_greetings') {
@@ -840,12 +894,22 @@ export async function applyDraftToCard(draftId) {
     // Refresh ST's in-memory character data so the editor shows the update
     try {
         const refreshCtx = SillyTavern.getContext();
-        await refreshCtx.getOneCharacter(char.avatar);
+        // getOneCharacter is only exposed on getContext() since ST 1.16; reload all otherwise.
+        if (typeof refreshCtx.getOneCharacter === 'function') await refreshCtx.getOneCharacter(char.avatar);
+        else await refreshCtx.getCharacters?.();
         // Notify ST UI that the character was edited
-        if (refreshCtx.eventSource && refreshCtx.event_types) {
-            await refreshCtx.eventSource.emit(refreshCtx.event_types.CHARACTER_EDITED, {
-                detail: { id: refreshCtx.this_chid, character: refreshCtx.characters[refreshCtx.this_chid] }
+        if (refreshCtx.eventSource && (refreshCtx.eventTypes || refreshCtx.event_types)) {
+            // this_chid is not part of getContext(); characterId is the same index.
+            const chid = refreshCtx.characterId;
+            await refreshCtx.eventSource.emit((refreshCtx.eventTypes || refreshCtx.event_types).CHARACTER_EDITED, {
+                detail: { id: chid, character: refreshCtx.characters[chid] }
             });
+        }
+        // Re-render ST's character editor so its stale form can't autosave over the merge
+        // (same as ST's own /char-update: select_selected_character via selectCharacterById).
+        // Skip in group chats: selectCharacterById would leave the group and open the solo chat.
+        if (typeof refreshCtx.selectCharacterById === 'function' && !refreshCtx.groupId && String(refreshCtx.characterId) === String(charId)) {
+            await refreshCtx.selectCharacterById(charId, { switchMenu: false });
         }
         console.log('[CCS] ST character data refreshed after apply');
     } catch (refreshErr) {
@@ -903,7 +967,7 @@ export async function saveFieldDirect(fieldName, content, greetingIndex = null) 
 
   try {
     // 1. Get current value and push to history
-    const stFields = ctx.getCharacterCardFields() || {};
+    const stFields = getRawCardFields(ctx) || {};
     const stKey = Object.keys(ST_READ_TO_CCS).find(k => ST_READ_TO_CCS[k] === fieldName);
     let currentValue = '';
     if (fieldName === 'alternate_greetings') {
@@ -985,11 +1049,21 @@ export async function saveFieldDirect(fieldName, content, greetingIndex = null) 
     // 3. Refresh ST character data
     try {
         const refreshCtx = SillyTavern.getContext();
-        await refreshCtx.getOneCharacter(char.avatar);
-        if (refreshCtx.eventSource && refreshCtx.event_types) {
-            await refreshCtx.eventSource.emit(refreshCtx.event_types.CHARACTER_EDITED, {
-                detail: { id: refreshCtx.this_chid, character: refreshCtx.characters[refreshCtx.this_chid] }
+        // getOneCharacter is only exposed on getContext() since ST 1.16; reload all otherwise.
+        if (typeof refreshCtx.getOneCharacter === 'function') await refreshCtx.getOneCharacter(char.avatar);
+        else await refreshCtx.getCharacters?.();
+        if (refreshCtx.eventSource && (refreshCtx.eventTypes || refreshCtx.event_types)) {
+            // this_chid is not part of getContext(); characterId is the same index.
+            const chid = refreshCtx.characterId;
+            await refreshCtx.eventSource.emit((refreshCtx.eventTypes || refreshCtx.event_types).CHARACTER_EDITED, {
+                detail: { id: chid, character: refreshCtx.characters[chid] }
             });
+        }
+        // Re-render ST's character editor so its stale form can't autosave over the merge
+        // (same as ST's own /char-update: select_selected_character via selectCharacterById).
+        // Skip in group chats: selectCharacterById would leave the group and open the solo chat.
+        if (typeof refreshCtx.selectCharacterById === 'function' && !refreshCtx.groupId && String(refreshCtx.characterId) === String(charId)) {
+            await refreshCtx.selectCharacterById(charId, { switchMenu: false });
         }
     } catch (refreshErr) {
         console.warn('[CCS] Could not refresh ST data after direct save:', refreshErr);
@@ -1360,7 +1434,7 @@ async function toolSemanticSearch(params) {
 
   // ── Search card fields ────────────────────────────────────────────────────
   try {
-    const fields = ctx?.getCharacterCardFields?.();
+    const fields = getRawCardFields(ctx);
     if (fields) {
       const fieldMap = {
         description: fields.description,
@@ -1598,7 +1672,7 @@ async function toolGenerateAvatarPrompt(params) {
   // Bug B fix: session.cardFields doesn't exist. Read from ST context instead
   // (same pattern used by toolReadField, toolWriteField, etc.)
   const _ctx = getCtx();
-  const _cardFields = _ctx?.getCharacterCardFields?.() || {};
+  const _cardFields = getRawCardFields(_ctx) || {};
   const description   = _cardFields.description || '';
   const personality   = _cardFields.personality || '';
   const brief         = session?.conceptBrief || '';

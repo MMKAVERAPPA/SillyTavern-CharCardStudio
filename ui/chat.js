@@ -5,7 +5,7 @@
 
 import {
     getSession, addMessage, removeMessage, updateMessage,
-    generateId, saveSession, updateSession,
+    generateId, saveSession, updateSession, isPersonaSession,
 } from '../core/session.js';
 import { isLocked } from '../core/multi-tab.js';
 import { cancelAllGenerations, isGenerating } from '../core/silent-generation.js';
@@ -212,7 +212,7 @@ export function renderMessages() {
 
     // Re-render all messages
     messages.forEach(msg => {
-        const el = _createMessageElement(msg);
+        const el = _safeCreateMessageElement(msg);
         container.appendChild(el);
     });
 
@@ -230,7 +230,7 @@ export function appendMessage(message) {
     const welcome = el('ccs_welcome');
     if (welcome) welcome.style.display = 'none';
 
-    const msgEl = _createMessageElement(message);
+    const msgEl = _safeCreateMessageElement(message);
     container.appendChild(msgEl);
     _scrollToBottom();
 }
@@ -280,6 +280,28 @@ export function setSuggestionChips(chips) {
 }
 
 // ─── Message Rendering ────────────────────────────────────────────────────────
+
+/**
+ * Crash guard: render one message, falling back to escaped plain text if the
+ * markdown/sanitize pipeline throws (e.g. non-string content from an old
+ * session), so one bad message cannot break the whole chat render.
+ */
+function _safeCreateMessageElement(message) {
+    try {
+        return _createMessageElement(message);
+    } catch (err) {
+        console.error('[CCS] Failed to render message, using plain-text fallback:', message?.id, err);
+        const div = document.createElement('div');
+        div.className = `ccs-message ccs-message--${message?.role || 'system'}`;
+        if (message?.id) div.dataset.messageId = message.id;
+        const content = document.createElement('div');
+        content.className = 'ccs-message-content';
+        const raw = message?.content;
+        content.textContent = typeof raw === 'string' ? raw : JSON.stringify(raw ?? '');
+        div.appendChild(content);
+        return div;
+    }
+}
 
 function _createMessageElement(message) {
     const div = document.createElement('div');
@@ -715,7 +737,7 @@ async function _handleDraftAction(action, draftId, buttonEl) {
                     statusEl.dataset.status = 'applied';
                 }
                 draftCard?.querySelectorAll('.ccs-btn').forEach(btn => btn.disabled = true);
-                showToast('Draft applied to card!', 'success');
+                showToast(isPersonaSession() ? 'Draft applied to persona. Use Save as Persona to add it to SillyTavern.' : 'Draft applied to card!', 'success');
             } else {
                 showToast('Failed to apply draft.', 'error');
             }
@@ -759,7 +781,7 @@ async function _handleDraftAction(action, draftId, buttonEl) {
             }
             if (field && _onSendCallback) {
                 draftCard?.remove();
-                await _sendMessage(`Please regenerate the ${field} field with a different approach.`);
+                await sendMessage(`Please regenerate the ${field} field with a different approach.`);
             }
             break;
         }
@@ -966,7 +988,7 @@ export function bindChatEvents() {
                         await navigator.clipboard.writeText(codeEl.textContent);
                         const origHtml = copyBtn.innerHTML;
                         copyBtn.innerHTML = '<i class="fa-solid fa-check"></i>';
-                        copyBtn.style.color = 'var(--ccs-success)';
+                        copyBtn.style.color = 'var(--ccs-success-text)';
                         setTimeout(() => {
                             copyBtn.innerHTML = origHtml;
                             copyBtn.style.color = '';
@@ -1175,8 +1197,18 @@ async function _submitAvatarGeneration(card) {
         const negativeArg = negative ? ` negative="${negative.replace(/"/g, '\'')}" ` : ' ';
         const sdCommand = `/sd${negativeArg}${positive}`;
 
-        // Execute via ST's executeSlashCommandsOnChatInput if available, else inject into input box
-        if (typeof ctx.executeSlashCommandsOnChatInput === 'function') {
+        // Execute via ST's slash command API. executeSlashCommandsOnChatInput was never part of
+        // getContext(); executeSlashCommandsWithOptions is the supported entry point.
+        // Last resort: inject into ST's input box.
+        if (typeof ctx.executeSlashCommandsWithOptions === 'function') {
+            const commands = ctx.SlashCommandParser?.commands;
+            if (commands && !commands['sd']) {
+                throw new Error('Image Generation extension not found. Enable the Image Generation extension in ST first.');
+            }
+            // Escape pipes so the prompt isn't split into a command pipeline.
+            // Parser/execution errors throw and are reported by the catch below.
+            await ctx.executeSlashCommandsWithOptions(sdCommand.replace(/\|/g, '\\|'), { handleParserErrors: false, handleExecutionErrors: false });
+        } else if (typeof ctx.executeSlashCommandsOnChatInput === 'function') {
             await ctx.executeSlashCommandsOnChatInput(sdCommand);
         } else {
             // Fallback: inject into ST's #send_textarea and trigger send

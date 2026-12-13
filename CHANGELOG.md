@@ -6,6 +6,19 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [5.3.0] — 2026-12-13
+
+### Added
+
+- **Persona mode** — a Character | Persona toggle in the Studio header. Persona sessions interview you about the persona you will play (name, appearance, personality, background, voice, hooks), can read a chosen World Info book for setting context, and save straight into SillyTavern Personas (`core/persona.js`, `prompts/persona-prompts.js`, `ui/persona-panel.js`). Persona sessions don't need a selected character and never touch character cards. Nothing is overwritten without confirmation.
+
+### Fixed
+
+- **Tab crash (out of memory)** — `detectRecursion()` enumerated every trigger path in the lorebook, which grows exponentially; on a densely cross-linked 96-entry lorebook it used gigabytes within seconds and killed the tab. Replaced with a linear-time analysis (same result shape, warnings capped). Lore tab renders are also coalesced, background summarization no longer stacks, and a single bad message can no longer break chat rendering.
+- **Unreadable text in dark/light themes** — Theme Sync copied ST's text color into the Studio's background variables. All Studio colors are now derived in CSS from SillyTavern's theme variables; the lore graph canvas and personality radar follow the theme too.
+- **SillyTavern 1.19 compatibility / data safety** — card fields are read raw instead of through the prompt builder (which baked `{{char}}`/`{{user}}` into cards); ST's character editor is refreshed after applying a draft so its autosave cannot revert the change; World Info is read/written through ST's own cache-aware functions; creating a lorebook no longer overwrites an existing one with the same name; dead/renamed events and context members fixed; `/sd` uses `executeSlashCommandsWithOptions`; Cancel aborts immediately; draft Regenerate button no longer throws.
+- `minimum_client_version` raised to 1.13.2 (first release with object-form `generateRaw`); `homePage` points at this repository.
+
 ## [5.2.1] — 2026-06-04
 
 Agentic engine robustness pass — improved reliability, context efficiency, and behavior consistency of the AI agent loop.

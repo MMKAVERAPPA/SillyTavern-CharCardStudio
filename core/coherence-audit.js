@@ -15,6 +15,7 @@
 
 import { getLorebookEntries } from './lorebook.js';
 import { countTokensSync } from './token-utils.js';
+import { getRawCardFields } from './st-context.js';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -58,7 +59,7 @@ export async function runCoherenceAudit() {
 
     // Read card fields from ST context
     const ctx = SillyTavern?.getContext?.();
-    const cardFields = ctx?.getCharacterCardFields?.() || {};
+    const cardFields = getRawCardFields(ctx) || {};
 
     // Normalise field names to CCS naming
     const fields = {
