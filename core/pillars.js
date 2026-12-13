@@ -4,7 +4,7 @@
  * Manages progress calculation, pillar lifecycle, and auto-marking from draft applies.
  */
 
-import { getSession, updateSession } from './session.js';
+import { getSession, updateSession, isPersonaSession } from './session.js';
 
 // ─── Structural Pillar Definitions ───────────────────────────────────────────
 
@@ -21,14 +21,33 @@ export const STRUCTURAL_PILLARS = [
     { id: 'tags',             name: 'Tags',                weight: 0.5, field: 'tags',                category: 'structural' },
 ];
 
+// Persona mode: what the interview must cover for a user persona. Only the
+// three output pillars (name, description, title) map to persona fields; the
+// others are interview topics the AI marks done via ccs_batch_pillars.
+export const PERSONA_PILLARS = [
+    { id: 'persona_name',        name: 'Name',                    weight: 1,   field: 'persona_name',        category: 'structural' },
+    { id: 'appearance',          name: 'Appearance',              weight: 1,   field: null,                  category: 'structural' },
+    { id: 'personality',         name: 'Personality',             weight: 1,   field: null,                  category: 'structural' },
+    { id: 'background',          name: 'Background',              weight: 1,   field: null,                  category: 'structural' },
+    { id: 'skills',              name: 'Skills & Abilities',      weight: 0.5, field: null,                  category: 'structural' },
+    { id: 'voice',               name: 'Voice & Roleplay Style',  weight: 1,   field: null,                  category: 'structural' },
+    { id: 'hooks',               name: 'Relationships & Hooks',   weight: 1,   field: null,                  category: 'structural' },
+    { id: 'persona_description', name: 'Persona Description',     weight: 2,   field: 'persona_description', category: 'structural' },
+    { id: 'persona_title',       name: 'Title (optional)',        weight: 0.5, field: 'persona_title',       category: 'structural' },
+];
+
+function _pillarDefsFor(session) {
+    return isPersonaSession(session) ? PERSONA_PILLARS : STRUCTURAL_PILLARS;
+}
+
 // ─── Initialization ──────────────────────────────────────────────────────────
 
 /**
  * Initialize pillar states for a new session. Creates the 10 structural pillars
  * with `pending` status. Called when a new session is created (not on resume).
  */
-export function initializePillars() {
-    const pillars = STRUCTURAL_PILLARS.map(def => ({
+export function initializePillars(defs = STRUCTURAL_PILLARS) {
+    const pillars = defs.map(def => ({
         id: def.id,
         name: def.name,
         weight: def.weight,
@@ -49,14 +68,16 @@ export function initializePillars() {
 export function ensurePillars(session) {
     if (!session) return;
 
+    const defs = _pillarDefsFor(session);
+
     if (!session.pillarStates || session.pillarStates.length === 0) {
-        session.pillarStates = initializePillars();
+        session.pillarStates = initializePillars(defs);
         return;
     }
 
     // Ensure all structural pillars exist (forward-compat)
     const existingIds = new Set(session.pillarStates.map(p => p.id));
-    for (const def of STRUCTURAL_PILLARS) {
+    for (const def of defs) {
         if (!existingIds.has(def.id)) {
             session.pillarStates.push({
                 id: def.id,
@@ -179,7 +200,7 @@ export function addWorldPillar(name, summary) {
     const session = getSession();
     if (!session) return null;
 
-    if (!session.pillarStates) session.pillarStates = initializePillars();
+    if (!session.pillarStates) session.pillarStates = initializePillars(_pillarDefsFor(session));
 
     const id = `world_${name.toLowerCase().replace(/[^a-z0-9]+/g, '_').substring(0, 30)}`;
     // Strip trailing underscores from slug
@@ -235,6 +256,8 @@ export function removeWorldPillar(pillarId) {
 export function syncPillarsWithCard() {
     const session = getSession();
     if (!session?.pillarStates) return;
+    // Persona sessions have no character card to sync with.
+    if (isPersonaSession(session)) return;
 
     const ctx = SillyTavern?.getContext?.();
     const fields = ctx?.getCharacterCardFields?.();

@@ -11,7 +11,8 @@
  *  - Initialize all core modules
  */
 
-import { initSessionManager, loadSession, saveSession, clearCurrentSession, getSession } from './core/session.js';
+import { initSessionManager, loadSession, saveSession, clearCurrentSession, getSession, isPersonaSession } from './core/session.js';
+import { getSessionKind } from './core/persona.js';
 import { initMultiTab, releaseLock } from './core/multi-tab.js';
 import { openStudio, closeStudio, bindAppEvents, updateCharacterName } from './ui/app.js';
 import { bindChatEvents, renderMessages, onSend } from './ui/chat.js';
@@ -186,6 +187,9 @@ function _subscribeToSTEvents() {
 
     // Character switched — save current session, load new one
     const onCharacterChange = async () => {
+        // Persona sessions are independent of the selected character.
+        if (isPersonaSession(getSession()) || getSessionKind() === 'persona') return;
+
         const prevSession = getSession();
         if (prevSession) {
             saveSession(true);
@@ -220,7 +224,7 @@ function _subscribeToSTEvents() {
         // Load session for currently selected character if any
         const ctx = getCtx();
         const character = ctx?.characters?.[ctx?.characterId];
-        if (character?.avatar) {
+        if (character?.avatar && getSessionKind() !== 'persona') {
             loadSession(character.avatar, character.name || '').catch(console.error);
         }
     };

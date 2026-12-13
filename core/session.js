@@ -21,6 +21,39 @@ const KEY_PREFIX = 'session_';
 const MEMORY_GLOBAL_KEY = 'memory_global';
 const MEMORY_PREFIX = 'memory_';
 
+// Persona sessions (Persona mode) are not tied to an ST character. Their
+// "characterAvatar" is a synthetic id with this prefix, and they are stored
+// under PERSONA_KEY_PREFIX so they never collide with (or show up among)
+// character sessions, which are keyed by the character's avatar filename.
+export const PERSONA_ID_PREFIX = 'ccs-persona-';
+const PERSONA_KEY_PREFIX = 'persona_session_';
+
+/**
+ * Whether a session id / avatar key belongs to a Persona-mode session.
+ * @param {string} avatar
+ * @returns {boolean}
+ */
+export function isPersonaKey(avatar) {
+    return typeof avatar === 'string' && avatar.startsWith(PERSONA_ID_PREFIX);
+}
+
+/**
+ * Whether the given (or current) session is a Persona-mode session.
+ * @param {SessionState|null} [session]
+ * @returns {boolean}
+ */
+export function isPersonaSession(session = currentSession) {
+    return !!session && (session.sessionType === 'persona' || isPersonaKey(session.characterAvatar));
+}
+
+/**
+ * Generate a fresh id for a new Persona-mode session.
+ * @returns {string}
+ */
+export function newPersonaSessionId() {
+    return `${PERSONA_ID_PREFIX}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+}
+
 // Lazy import to avoid circular deps (pillars.js imports from session.js)
 let _ensurePillars = null;
 let _syncPillarsWithCard = null;
@@ -176,10 +209,15 @@ export function hashString(str) {
  * @returns {SessionState}
  */
 function createDefaultSession(avatar, name = '') {
+    const isPersona = isPersonaKey(avatar);
     return {
         version: CURRENT_VERSION,
+        sessionType: isPersona ? 'persona' : 'character', // 'character' | 'persona'
         characterAvatar: avatar,
         characterName: name,
+        // Persona mode only: the persona being designed (applied drafts land here)
+        personaFields: isPersona ? { name: '', description: '', title: '' } : undefined,
+        savedPersonaAvatar: null,    // Persona mode: avatar id of the ST persona this was saved as
         mode: 'studio',
         phase: 'ideate',
         cardFormat: 'prose',
@@ -290,12 +328,21 @@ function migrateSession(data) {
         console.log('[CCS] Migrated session to v5 (conceptBrief, personalityMatrix):', session.characterAvatar);
     }
 
+    // Not a schema bump: older sessions are all character sessions.
+    if (!session.sessionType) {
+        session.sessionType = isPersonaKey(session.characterAvatar) ? 'persona' : 'character';
+    }
+    if (session.sessionType === 'persona' && !session.personaFields) {
+        session.personaFields = { name: '', description: '', title: '' };
+    }
+
     return session;
 }
 
 // ─── Storage Key Helpers ────────────────────────────────────────────────────
 
 function sessionKey(avatar) {
+    if (isPersonaKey(avatar)) return `${PERSONA_KEY_PREFIX}${avatar.slice(PERSONA_ID_PREFIX.length)}`;
     return `${KEY_PREFIX}${avatar}`;
 }
 
@@ -810,6 +857,10 @@ export function resetCurrentSession() {
     currentSession.mode = 'studio';
     currentSession.fieldHashes = {};
     currentSession.falsePositives = [];
+    if (isPersonaSession(currentSession)) {
+        currentSession.personaFields = { name: '', description: '', title: '' };
+        currentSession.savedPersonaAvatar = null;
+    }
 
     saveSession();
 

@@ -53,7 +53,7 @@ export async function handleUserMessage(text, callbacks) {
   const session = getSession();
   if (!session) {
     console.warn('[CCS] No active session');
-    appendAssistantMessage('No session active. Please open the studio with a character selected.');
+    appendAssistantMessage('No session active. Select a character in SillyTavern, or switch to Persona mode to design your own persona.');
     return;
   }
 

@@ -7,13 +7,14 @@
  * Write operations are STAGED — they create drafts that the user must approve.
  */
 
-import { getSession, updateSession, hashString } from './session.js';
+import { getSession, updateSession, hashString, isPersonaSession } from './session.js';
 import { getCtx } from './st-context.js'; // Bug E: was '../index.js' — broke circular chain
 import { updatePillar, addWorldPillar, markPillarDoneByField, calculateProgress } from './pillars.js';
 import { getLorebookEntries, createLorebookEntry, updateLorebookEntry, deleteLorebookEntry, getLorebookTokenBudget } from './lorebook.js';
 import { enqueueCheck } from './background.js';
 import { addMemoryRule, removeMemoryRule } from './session-memory.js';
 import { pushFieldVersion } from './field-history.js';
+import { PERSONA_FIELD_KEYS, isPersonaField, getPersonaFields } from './persona.js';
 
 // ─── Field Name Mapping ─────────────────────────────────────────────────────
 
@@ -45,6 +46,14 @@ const ST_READ_TO_CCS = {
 };
 
 const VALID_FIELDS = new Set(Object.keys(CCS_TO_MERGE));
+
+/** Persona mode: tools that work without a character (no card or lorebook writes). */
+const PERSONA_TOOLS = new Set([
+  'ccs_write_field', 'ccs_read_field', 'ccs_update_pillar', 'ccs_batch_pillars',
+  'ccs_switch_phase', 'ccs_read_lore_entries', 'ccs_update_memory',
+  'ccs_write_brief', 'ccs_read_brief',
+]);
+const PERSONA_PHASES = ['ideate', 'build'];
 
 // ─── Tool Registry ──────────────────────────────────────────────────────────
 
@@ -220,6 +229,10 @@ export async function executeToolCall(call) {
   const session = getSession();
   const mode = session?.mode || 'studio';
 
+  if (isPersonaSession(session) && !PERSONA_TOOLS.has(call.name)) {
+    return { result: `Error: Tool "${call.name}" is not available in Persona mode. Available: ${[...PERSONA_TOOLS].join(', ')}` };
+  }
+
   if (mode !== 'studio' && call.name !== 'ccs_read_field') {
     return { result: `Error: Tool "${call.name}" is not available in ${mode} mode. Only ccs_read_field is allowed in read-only mode.` };
   }
@@ -243,8 +256,12 @@ export async function executeToolCall(call) {
 async function toolWriteField(params) {
   const { field, content, greeting_index } = params;
   console.log('[CCS] toolWriteField called:', field, 'content length:', content?.length);
-  
-  if (!field || !VALID_FIELDS.has(field)) {
+
+  if (isPersonaSession()) {
+    if (!field || !isPersonaField(field)) {
+      return { result: `Error: Invalid field "${field}" in Persona mode. Valid fields: ${Object.keys(PERSONA_FIELD_KEYS).join(', ')}` };
+    }
+  } else if (!field || !VALID_FIELDS.has(field)) {
     return { result: `Error: Invalid field "${field}". Valid fields: ${[...VALID_FIELDS].join(', ')}` };
   }
   if (!content) {
@@ -330,6 +347,19 @@ async function toolReadField(params) {
   // Handle both { fields: [...] } and { field: "..." } patterns
   let fields = params.fields || (params.field ? [params.field] : ['all']);
   if (typeof fields === 'string') fields = [fields];
+
+  // Persona mode: read the persona being designed (no character involved)
+  if (isPersonaSession()) {
+    const pf = getPersonaFields();
+    const readAllPersona = fields.includes('all');
+    const out = [];
+    for (const [field, key] of Object.entries(PERSONA_FIELD_KEYS)) {
+      if (!readAllPersona && !fields.includes(field)) continue;
+      const value = pf[key] || '';
+      out.push(`[${field}] (${value.length} chars):\n${value.substring(0, 3000) || '(empty)'}`);
+    }
+    return { result: out.join('\n\n') || `No such persona field. Valid: ${Object.keys(PERSONA_FIELD_KEYS).join(', ')}` };
+  }
 
   const ctx = getCtx();
   if (!ctx) return { result: 'Error: SillyTavern context not available.' };
@@ -466,7 +496,7 @@ async function toolBatchPillars(params) {
  */
 async function toolSwitchPhase(params) {
   const { phase, reason } = params;
-  const VALID_PHASES = ['ideate', 'build', 'lore', 'audit'];
+  const VALID_PHASES = isPersonaSession() ? PERSONA_PHASES : ['ideate', 'build', 'lore', 'audit'];
 
   if (!phase || !VALID_PHASES.includes(phase)) {
     return { result: `Error: phase must be one of: ${VALID_PHASES.join(', ')}` };
@@ -478,6 +508,11 @@ async function toolSwitchPhase(params) {
     lore:   'Lore — create and manage lorebook entries',
     audit:  'Audit — review card quality and structure',
   };
+
+  if (isPersonaSession()) {
+    PHASE_LABELS.ideate = 'Ideate — persona interview';
+    PHASE_LABELS.build = 'Build — write the persona fields';
+  }
 
   await updateSession({ phase });
 
@@ -727,6 +762,24 @@ export async function applyDraftToCard(draftId) {
     return false;
   }
   console.log('[CCS] Found draft:', draft.field, 'status:', draft.status);
+
+  // Persona mode: drafts are applied to the persona being designed (stored in
+  // the session) — never to an ST character. "Save as Persona" writes it to ST.
+  if (isPersonaSession(session)) {
+    const key = PERSONA_FIELD_KEYS[draft.field];
+    if (!key) {
+      console.error('[CCS] Not a persona field:', draft.field);
+      return false;
+    }
+    const personaFields = { ...getPersonaFields(session), [key]: String(draft.content ?? '').trim() };
+    draft.status = 'applied';
+    const patch = { cardDrafts: drafts, personaFields };
+    if (key === 'name') patch.characterName = personaFields.name;
+    await updateSession(patch);
+    markPillarDoneByField(draft.field, `Applied ${draft.tokenCount || '?'}t draft`);
+    document.dispatchEvent(new CustomEvent('ccs:card-updated'));
+    return true;
+  }
 
   const ctx = getCtx();
   if (!ctx) {
