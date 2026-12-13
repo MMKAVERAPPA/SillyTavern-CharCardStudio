@@ -6,9 +6,9 @@
 import {
     getSession, loadSession, clearCurrentSession, saveSession,
     setMode, setPhase, updateSession, onSessionChange, hashString,
-    swapModeHistory, isPersonaSession,
+    swapModeHistory, isPersonaSession, deleteSessionAndMemory, discardCurrentSession,
 } from '../core/session.js';
-import { getSessionKind, setSessionKind, getActivePersonaSessionId } from '../core/persona.js';
+import { getSessionKind, setSessionKind, getActivePersonaSessionId, isPersonaSaveInProgress } from '../core/persona.js';
 import { renderPersonaPanel, resetPersonaPanelState, getPersonaWelcome, getPersonaChips } from './persona-panel.js';
 import { acquireLock, releaseLock, isLocked, onLockConflict } from '../core/multi-tab.js';
 import { calculateProgress, getSubProgress, addWorldPillar, removeWorldPillar } from '../core/pillars.js';
@@ -120,7 +120,7 @@ export async function openStudio() {
  * @param {'character'|'persona'} kind
  * @param {{ forceNew?: boolean }} [opts]
  */
-async function _loadSessionForKind(kind, { forceNew = false } = {}) {
+async function _loadSessionForKind(kind, { forceNew = false, avatar: avatarOverride = null } = {}) {
     // Reset per-session caches so a new session doesn't show stale lore data
     _loreCache = null;
     _lastLorebookName = null;
@@ -131,6 +131,9 @@ async function _loadSessionForKind(kind, { forceNew = false } = {}) {
     let name = '';
     if (kind === 'persona') {
         avatar = getActivePersonaSessionId(forceNew);
+        name = '';
+    } else if (avatarOverride) {
+        avatar = avatarOverride; // e.g. an imported character session
         name = '';
     } else {
         const ctx = SillyTavern?.getContext?.();
@@ -165,17 +168,33 @@ export async function switchSessionKind(kind, { forceNew = false } = {}) {
     const current = getSession();
     const currentKind = isPersonaSession(current) ? 'persona' : 'character';
     if (kind === currentKind && current && !forceNew) return;
+    if (isPersonaSaveInProgress()) {
+        showToast('Please wait until the persona is saved.', 'warning', 2500);
+        _renderTopBar(); // restore the toggle state
+        return;
+    }
 
     if (isGenerating()) {
         cancelAllGenerations();
         showToast('Generation cancelled', 'info', 2000);
     }
 
+    // "Start a new persona draft": a draft that was never saved as a persona
+    // is abandoned (the user confirmed in the panel), so delete its data.
+    const discardId = forceNew && isPersonaSession(current) && !current.savedPersonaAvatar
+        ? current.characterAvatar
+        : null;
+
     setSessionKind(kind);
     if (current) {
-        await saveSession(true);
-        clearCurrentSession();
+        if (discardId) {
+            discardCurrentSession(); // no final save: it is about to be deleted
+        } else {
+            await saveSession(true);
+            clearCurrentSession();
+        }
     }
+    if (discardId) await deleteSessionAndMemory(discardId);
     releaseLock();
     if (forceNew) resetPersonaPanelState();
 
@@ -185,6 +204,29 @@ export async function switchSessionKind(kind, { forceNew = false } = {}) {
     if (kind === 'character' && !getSession()) {
         showToast('No character selected. Select a character in SillyTavern, or use Persona mode.', 'warning', 5000);
     }
+}
+
+/**
+ * Save and detach the current session (used before importing a session file,
+ * so a pending save can't overwrite the imported data).
+ */
+export async function detachCurrentSession() {
+    if (isGenerating()) cancelAllGenerations();
+    if (getSession()) {
+        await saveSession(true);
+        clearCurrentSession();
+    }
+    releaseLock();
+}
+
+/**
+ * Reload the session for the stored kind and re-render the Studio.
+ * @param {{ avatar?: string|null }} [opts] - avatar: character session to load instead of the selected character
+ */
+export async function reloadStudioSession({ avatar = null } = {}) {
+    resetPersonaPanelState();
+    await _loadSessionForKind(getSessionKind(), { avatar });
+    if (_isOpen) await _afterSessionLoaded();
 }
 
 /** Render everything after a session (re)load. */
@@ -273,6 +315,8 @@ function _renderTopBar() {
 
     const conceptHeader = el('ccs_concept_tab')?.querySelector('.ccs-panel-header h4');
     if (conceptHeader) conceptHeader.textContent = persona ? 'Persona Topics' : 'Character Pillars';
+    const loreHeader = el('ccs_lore_tab')?.querySelector('.ccs-panel-header h4');
+    if (loreHeader) loreHeader.textContent = persona ? 'World Book (read-only)' : 'Lorebook';
 
     // "Card" tab becomes "Persona" in Persona mode
     document.querySelectorAll('[data-tab="card"] span, [data-mobile-tab="card"] span').forEach(span => {
@@ -1412,6 +1456,8 @@ async function _renderLoreTabNow() {
     if (!loreEl) return;
 
     const session = getSession();
+    // Persona mode: the world book is read-only context (no create/edit/delete)
+    const loreReadOnly = isPersonaSession(session);
 
     // ── No lorebook selected: show picker ─────────────────────────────────
     if (!session?.lorebookName) {
@@ -1420,18 +1466,20 @@ async function _renderLoreTabNow() {
         loreEl.innerHTML = `
         <div class="ccs-lb-picker">
             <div class="ccs-lb-picker-icon"><i class="fa-solid fa-book-atlas"></i></div>
-            <h5 class="ccs-lb-picker-title">Choose a Lorebook</h5>
-            <p class="ccs-lb-picker-desc">Select an existing lorebook or create a new one to use for this character.</p>
+            <h5 class="ccs-lb-picker-title">${loreReadOnly ? 'Choose a World Book' : 'Choose a Lorebook'}</h5>
+            <p class="ccs-lb-picker-desc">${loreReadOnly
+                ? 'Optional: pick a World Info book (for example your setting lorebook). The interviewer reads it so your persona fits that world. It is only read, never changed.'
+                : 'Select an existing lorebook or create a new one to use for this character.'}</p>
             <div class="ccs-lb-list-wrap" id="ccs_lb_list_wrap">
                 <span class="ccs-lb-loading"><i class="fa-solid fa-spinner fa-spin"></i> Loading…</span>
             </div>
-            <div class="ccs-lb-picker-create">
+            ${loreReadOnly ? '' : `<div class="ccs-lb-picker-create">
                 <input type="text" id="ccs_lb_new_name" class="ccs-lb-create-input"
                     placeholder="New lorebook name…" maxlength="80" />
                 <button id="ccs_lb_create_btn" class="ccs-lb-create-btn">
                     <i class="fa-solid fa-plus"></i> Create New
                 </button>
-            </div>
+            </div>`}
         </div>`;
 
         // Async: populate book list and wire selection buttons
@@ -1487,14 +1535,17 @@ async function _renderLoreTabNow() {
     html += `<div class="ccs-lb-info-bar">
         <span class="ccs-lb-info-name"><i class="fa-solid fa-book"></i> ${escapeHtml(bookName)}</span>
         <div class="ccs-lb-info-actions">
-            <button class="ccs-lb-graph-overlay-btn" id="ccs_lb_graph_overlay_btn" title="Open interactive Lore Graph">
+            ${loreReadOnly ? '' : `<button class="ccs-lb-graph-overlay-btn" id="ccs_lb_graph_overlay_btn" title="Open interactive Lore Graph">
                 <i class="fa-solid fa-diagram-project"></i> Lore Graph
-            </button>
+            </button>`}
             <button class="ccs-lb-change-btn" id="ccs_lb_change_btn" title="Switch lorebook">
                 <i class="fa-solid fa-arrows-rotate"></i> Change
             </button>
         </div>
     </div>`;
+    if (loreReadOnly) {
+        html += `<p class="ccs-lore-readonly-note"><i class="fa-solid fa-eye"></i> World context for your persona (read-only). Edit this book in SillyTavern's World Info panel.</p>`;
+    }
 
     // ── List View ─────────────────────────────────────────────────────────
     // Token budget
@@ -1527,7 +1578,9 @@ async function _renderLoreTabNow() {
 
     // Existing entries — grouped by category (2.5)
     if (!entries.length && !pendingDrafts.length) {
-        html += `<p class="ccs-empty-state">No entries yet. Switch to the Lore phase and ask the AI to create entries.</p>`;
+        html += loreReadOnly
+            ? `<p class="ccs-empty-state">This book has no entries.</p>`
+            : `<p class="ccs-empty-state">No entries yet. Switch to the Lore phase and ask the AI to create entries.</p>`;
     } else if (entries.length > 0) {
         const CATEGORY_ORDER = ['Geography', 'Factions', 'NPCs', 'Magic System', 'Items', 'History', 'Culture', 'Rules', 'Constant'];
         const grouped = {};

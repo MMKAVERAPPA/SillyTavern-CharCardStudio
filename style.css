@@ -5431,10 +5431,11 @@ html {
 .ccs-batch-btn--clear:hover { background: rgba(239,68,68,0.2); color: var(--ccs-error-text); border-color: rgba(239,68,68,0.3); }
 
 /* ═══ Persona mode ═══════════════════════════════════════════════════════════
-   Uses SillyTavern theme variables so it follows the user's theme. */
+   Uses the --ccs-* palette (derived from ST theme variables, or the builtin
+   dark palette) so it stays readable whatever the sync setting. */
 .ccs-kind-toggle {
   display: inline-flex;
-  border: 1px solid var(--SmartThemeBorderColor, rgba(128,128,128,0.4));
+  border: 1px solid var(--ccs-border-strong);
   border-radius: 6px;
   overflow: hidden;
   flex-shrink: 0;
@@ -5446,19 +5447,19 @@ html {
   padding: 4px 9px;
   font-size: 12px;
   background: transparent;
-  color: var(--SmartThemeBodyColor, inherit);
+  color: var(--ccs-text-primary);
   border: none;
   cursor: pointer;
   opacity: 0.7;
 }
 .ccs-kind-btn + .ccs-kind-btn {
-  border-left: 1px solid var(--SmartThemeBorderColor, rgba(128,128,128,0.4));
+  border-left: 1px solid var(--ccs-border-strong);
 }
 .ccs-kind-btn:hover { opacity: 1; }
 .ccs-kind-btn.active {
   opacity: 1;
-  background: var(--SmartThemeBorderColor, rgba(128,128,128,0.25));
-  box-shadow: inset 0 -2px 0 var(--SmartThemeQuoteColor, currentColor);
+  background: var(--ccs-bg-tertiary);
+  box-shadow: inset 0 -2px 0 var(--ccs-accent);
   font-weight: 600;
 }
 @media (max-width: 768px) {
@@ -5469,7 +5470,7 @@ html {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  color: var(--SmartThemeBodyColor, inherit);
+  color: var(--ccs-text-primary);
   font-size: 13px;
 }
 .ccs-persona-hint,
@@ -5480,9 +5481,9 @@ html {
 }
 .ccs-persona-hint {
   padding: 8px;
-  border: 1px solid var(--SmartThemeBorderColor, rgba(128,128,128,0.4));
+  border: 1px solid var(--ccs-border-strong);
   border-radius: 6px;
-  background: var(--SmartThemeBlurTintColor, transparent);
+  background: var(--ccs-bg-secondary);
 }
 .ccs-persona-label {
   display: flex;
@@ -5514,7 +5515,7 @@ html {
   gap: 6px;
   margin-top: 8px;
   padding-top: 8px;
-  border-top: 1px solid var(--SmartThemeBorderColor, rgba(128,128,128,0.4));
+  border-top: 1px solid var(--ccs-border);
 }
 .ccs-persona-section-title { font-weight: 600; }
 .ccs-persona-avatar-row {
@@ -5527,7 +5528,7 @@ html {
   height: 64px;
   object-fit: cover;
   border-radius: 50%;
-  border: 1px solid var(--SmartThemeBorderColor, rgba(128,128,128,0.4));
+  border: 1px solid var(--ccs-border-strong);
   flex-shrink: 0;
 }
 .ccs-persona-avatar-actions {
@@ -5555,5 +5556,36 @@ html {
 .ccs-persona-footer {
   margin-top: 10px;
   padding-top: 8px;
-  border-top: 1px solid var(--SmartThemeBorderColor, rgba(128,128,128,0.4));
+  border-top: 1px solid var(--ccs-border);
+}
+
+/* ST's text_pole / menu_button take their colors from the ST theme; pin them
+   to the CCS palette inside the persona panel. */
+.ccs-persona-panel .text_pole,
+.ccs-persona-panel select.text_pole,
+.ccs-persona-panel textarea.text_pole {
+  color: var(--ccs-text-primary);
+  background-color: var(--ccs-bg-input);
+  border: 1px solid var(--ccs-border-strong);
+}
+.ccs-persona-panel .text_pole::placeholder { color: var(--ccs-text-muted); }
+.ccs-persona-panel select.text_pole option {
+  color: var(--ccs-text-primary);
+  background-color: var(--ccs-bg-primary);
+}
+.ccs-persona-panel .menu_button {
+  color: var(--ccs-text-primary);
+  background-color: var(--ccs-bg-tertiary);
+  border: 1px solid var(--ccs-border-strong);
+}
+.ccs-persona-panel .menu_button:hover { border-color: var(--ccs-accent); }
+.ccs-persona-panel .ccs-persona-save-btn {
+  color: #fff;
+  background-color: var(--ccs-accent);
+}
+.ccs-persona-panel .checkbox_label { color: var(--ccs-text-primary); }
+.ccs-lore-readonly-note {
+  font-size: 12px;
+  color: var(--ccs-text-muted);
+  margin: 0 0 8px;
 }

@@ -15,7 +15,7 @@
  * the same way ST's "Create persona" button and /persona-create do it.
  */
 
-import { getSession, updateSession, isPersonaSession, isPersonaKey, newPersonaSessionId } from './session.js';
+import { getSession, updateSession, isPersonaSession, isPersonaKey, newPersonaSessionId, patchStoredSession } from './session.js';
 import { getCtx } from './st-context.js';
 
 // ─── Persona fields ──────────────────────────────────────────────────────────
@@ -77,6 +77,15 @@ export function getSessionKind() {
 /** @param {'character'|'persona'} kind */
 export function setSessionKind(kind) {
     try { localStorage.setItem(KIND_STORAGE_KEY, kind === 'persona' ? 'persona' : 'character'); } catch (_) { /* ignore */ }
+}
+
+/**
+ * Make an existing persona session id the active one (e.g. after an import).
+ * @param {string} id
+ */
+export function setActivePersonaSessionId(id) {
+    if (!isPersonaKey(id)) return;
+    try { localStorage.setItem(ACTIVE_PERSONA_STORAGE_KEY, id); } catch (_) { /* ignore */ }
 }
 
 /**
@@ -222,9 +231,29 @@ function _escape(str) {
  * @param {boolean} [opts.switchTo=false] - Select the persona after saving
  * @returns {Promise<{success: boolean, avatarId?: string, updated?: boolean, cancelled?: boolean, error?: string}>}
  */
-export async function savePersonaToST({ imageFile = null, switchTo = false } = {}) {
+let _saveInProgress = false;
+
+/** True while Save as Persona runs (the UI blocks session switching). */
+export function isPersonaSaveInProgress() {
+    return _saveInProgress;
+}
+
+export async function savePersonaToST(opts = {}) {
+    if (_saveInProgress) return { success: false, error: 'A save is already in progress.' };
+    _saveInProgress = true;
+    try {
+        return await _savePersonaToST(opts);
+    } finally {
+        _saveInProgress = false;
+    }
+}
+
+async function _savePersonaToST({ imageFile = null, switchTo = false } = {}) {
     const session = getSession();
     if (!isPersonaSession(session)) return { success: false, error: 'No persona session is active.' };
+    // Capture the session identity now: the result must be recorded on THIS
+    // draft even if the user switches sessions while popups/uploads run.
+    const sessionId = session.characterAvatar;
 
     const ctx = getCtx();
     const pu = _powerUser();
@@ -264,16 +293,29 @@ export async function savePersonaToST({ imageFile = null, switchTo = false } = {
     try {
         if (targetId) {
             // ── Update the persona this draft created earlier ───────────────
+            // Upload first: if it fails, nothing has been changed yet.
+            if (imageFile) await _uploadAvatar(targetId, imageFile);
+
             pu.personas[targetId] = trimmedName;
             const descriptor = pu.persona_descriptions[targetId] || (pu.persona_descriptions[targetId] = {});
             descriptor.description = description;
             descriptor.title = title;
-            if (imageFile) await _uploadAvatar(targetId, imageFile);
 
-            // Keep the live prompt in sync if this persona is the active one
+            // Keep the live prompt and user name in sync if this persona is the active one
             if (mod?.user_avatar === targetId) {
                 pu.persona_description = description;
                 try { mod.setPersonaDescription?.(); } catch (_) { /* UI-only */ }
+                try {
+                    // setUserName is exported by /script.js (not on getContext in 1.19.1)
+                    const main = await import('/script.js');
+                    if (typeof main.setUserName === 'function') {
+                        main.setUserName(trimmedName, { toastPersonaNameChange: false });
+                    } else if (typeof ctx.setUserName === 'function') {
+                        ctx.setUserName(trimmedName);
+                    }
+                } catch (e) {
+                    console.warn('[CCS] Could not update the user name:', e);
+                }
             }
         } else {
             // ── Create a new persona ────────────────────────────────────────
@@ -316,7 +358,7 @@ export async function savePersonaToST({ imageFile = null, switchTo = false } = {
         }
 
         const updated = targetId === prevId;
-        await updateSession({ savedPersonaAvatar: targetId });
+        await patchStoredSession(sessionId, { savedPersonaAvatar: targetId });
         return { success: true, avatarId: targetId, updated };
     } catch (err) {
         console.error('[CCS] Save as persona failed:', err);

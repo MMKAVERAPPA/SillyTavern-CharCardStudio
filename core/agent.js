@@ -85,6 +85,11 @@ export async function handleUserMessage(text, callbacks) {
 async function _agentLoop(userText, session, signal, callbacks) {
   const { appendAssistantMessage, renderDraft, setTyping, setToolStatus, clearToolStatus } = callbacks;
 
+  // Capture the session identity: if the user switches Character/Persona or
+  // changes character mid-generation, results must not land in the new session.
+  const sessionId = session?.characterAvatar;
+  const sessionChanged = () => getSession()?.characterAvatar !== sessionId;
+
   // Build the full system prompt once (stable prefix + dynamic suffix).
   // On subsequent tool-call iterations we rebuild ONLY the dynamic suffix
   // (session context, brief, lorebook, memory) to maximise prompt cache hits.
@@ -109,6 +114,7 @@ async function _agentLoop(userText, session, signal, callbacks) {
 
   for (let iteration = 0; iteration < MAX_ITERATIONS; iteration++) {
     if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
+    if (sessionChanged()) break; // user switched session: stop this turn
 
     log(`[CCS] === Iteration ${iteration + 1}/${MAX_ITERATIONS} ===`);
 
@@ -198,6 +204,7 @@ async function _agentLoop(userText, session, signal, callbacks) {
 
     const toolResultParts = [];
     for (const call of toolCalls) {
+      if (sessionChanged()) break; // never run tools against a different session
       log(`[CCS] Executing tool: ${call.name}`, JSON.stringify(call.parameters).substring(0, 200));
 
       // GAP 8: Stuck-loop detection — break if the exact same call has been made 3+ times
@@ -273,7 +280,9 @@ async function _agentLoop(userText, session, signal, callbacks) {
   const cleanResponse = stripToolCallBlocks(finalResponseText).trim();
   log('[CCS] Final response:', cleanResponse.length, 'chars, reasoning:', !!lastReasoning);
 
-  if (cleanResponse) {
+  if (cleanResponse && sessionChanged()) {
+    console.warn('[CCS] Session changed during generation — reply discarded.');
+  } else if (cleanResponse) {
     const meta = {};
     if (lastReasoning) meta.reasoning = lastReasoning;
     // GAP 7: Store which tools were used this turn — non-intrusive metadata for session history

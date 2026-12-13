@@ -341,7 +341,7 @@ function migrateSession(data) {
 
 // ─── Storage Key Helpers ────────────────────────────────────────────────────
 
-function sessionKey(avatar) {
+export function sessionKey(avatar) {
     if (isPersonaKey(avatar)) return `${PERSONA_KEY_PREFIX}${avatar.slice(PERSONA_ID_PREFIX.length)}`;
     return `${KEY_PREFIX}${avatar}`;
 }
@@ -550,6 +550,66 @@ export async function deleteSession(avatar) {
         console.log(`[CCS] Deleted session: ${avatar}`);
     } catch (err) {
         console.error('[CCS] Failed to delete session:', err);
+    }
+}
+
+/**
+ * Merge a patch into a stored session by avatar/id. If it is the current
+ * session, the in-memory copy is updated instead (and saved as usual).
+ * Used when an async action finishes after the user switched sessions.
+ * @param {string} avatar
+ * @param {object} patch
+ * @returns {Promise<boolean>}
+ */
+export async function patchStoredSession(avatar, patch) {
+    if (!avatar) return false;
+    if (currentSession?.characterAvatar === avatar) {
+        await updateSession(patch);
+        return true;
+    }
+    if (!store) return false;
+    try {
+        const key = sessionKey(avatar);
+        const data = await store.getItem(key);
+        if (!data || typeof data !== 'object') return false;
+        await store.setItem(key, { ...data, ...patch, updatedAt: Date.now() });
+        return true;
+    } catch (err) {
+        console.error('[CCS] Failed to patch stored session:', err);
+        return false;
+    }
+}
+
+/**
+ * Drop the current session reference WITHOUT saving it (cancels any pending
+ * debounced save). Used when the session is about to be deleted.
+ */
+export function discardCurrentSession() {
+    if (saveTimerId) {
+        clearTimeout(saveTimerId);
+        saveTimerId = null;
+    }
+    currentSession = null;
+    notifyListeners();
+}
+
+/**
+ * Delete a stored session AND its per-session memory (e.g. an abandoned
+ * persona draft). Does not touch the current session reference unless it
+ * is the one being deleted.
+ * @param {string} avatar
+ */
+export async function deleteSessionAndMemory(avatar) {
+    if (!store || !avatar) return;
+    try {
+        await store.removeItem(sessionKey(avatar));
+        await store.removeItem(memoryKey(avatar));
+        if (currentSession?.characterAvatar === avatar) {
+            currentSession = null;
+            notifyListeners();
+        }
+    } catch (err) {
+        console.error('[CCS] Failed to delete session data:', err);
     }
 }
 

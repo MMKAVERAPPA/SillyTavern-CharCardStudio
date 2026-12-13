@@ -5,8 +5,9 @@
 
 import {
     getSession, saveSession, resetCurrentSession,
-    updateSession, loadSession,
+    updateSession, loadSession, sessionKey, isPersonaKey, newPersonaSessionId,
 } from '../core/session.js';
+import { setSessionKind, setActivePersonaSessionId } from '../core/persona.js';
 import { showToast } from './toast.js';
 import { getCtx } from '../index.js';
 import { getAvailableProfiles, getUtilityProfileId, setUtilityProfileId } from '../core/api-router.js';
@@ -383,13 +384,32 @@ async function _importSession(e) {
         // We write the data directly to the storage and reload
         const lf = globalThis.localforage ?? SillyTavern?.libs?.localforage;
         if (lf) {
-            const store = lf.createInstance({ name: 'SillyTavern_CharCardStudio', storeName: 'sessions' });
-            const key = `session_${data.characterAvatar || data.characterName || 'import'}`;
-            await store.setItem(key, data);
+            // Persona sessions use their own key (persona_session_*); character
+            // sessions are keyed by the character avatar. Use the same keying
+            // as loadSession so the imported data is actually found.
+            const isPersona = data.sessionType === 'persona' || isPersonaKey(data.characterAvatar);
+            if (isPersona) {
+                if (!isPersonaKey(data.characterAvatar)) data.characterAvatar = newPersonaSessionId();
+                data.sessionType = 'persona';
+            } else if (!data.characterAvatar) {
+                data.characterAvatar = data.characterName || 'import';
+            }
+            const avatar = data.characterAvatar;
 
-            // Reload session
-            await loadSession(data.characterAvatar, data.characterName);
-            showToast(`Session imported for ${data.characterName || 'character'}!`, 'success');
+            // Detach the current session first, so a pending debounced save
+            // can't overwrite the imported data afterwards.
+            const app = await import('./app.js');
+            await app.detachCurrentSession();
+
+            const store = lf.createInstance({ name: 'SillyTavern_CharCardStudio', storeName: 'sessions' });
+            await store.setItem(sessionKey(avatar), data);
+
+            // Switch the Studio to the imported session's kind and reload
+            setSessionKind(isPersona ? 'persona' : 'character');
+            if (isPersona) setActivePersonaSessionId(avatar);
+            await app.reloadStudioSession({ avatar: isPersona ? null : avatar });
+            if (!getSession()) await loadSession(avatar, data.characterName); // studio closed / fallback
+            showToast(`Session imported for ${data.characterName || (isPersona ? 'persona' : 'character')}!`, 'success');
 
             _updateSessionInfo();
 

@@ -229,6 +229,7 @@ function _wire(panel, handlers) {
         }
         _saving = true;
         saveBtn.classList.add('disabled');
+        _setKindToggleDisabled(true);
         try {
             const switchTo = !!panel.querySelector('#ccs_persona_switch')?.checked;
             const result = await savePersonaToST({ imageFile: _pickedImage, switchTo });
@@ -246,6 +247,7 @@ function _wire(panel, handlers) {
         } finally {
             _saving = false;
             saveBtn.classList.remove('disabled');
+            _setKindToggleDisabled(false);
             _syncValues(panel, getSession());
         }
     };
@@ -261,12 +263,22 @@ function _wire(panel, handlers) {
         if (hasWork) {
             const ctx = SillyTavern?.getContext?.();
             const ok = ctx?.callGenericPopup && ctx?.POPUP_TYPE
-                ? await ctx.callGenericPopup('This persona draft was never saved as a persona. Start a new draft anyway? You cannot reopen this one from the Studio.', ctx.POPUP_TYPE.CONFIRM)
+                ? await ctx.callGenericPopup('This persona draft was never saved as a persona. Start a new draft anyway? This draft and its chat will be deleted.', ctx.POPUP_TYPE.CONFIRM)
                 // eslint-disable-next-line no-alert
-                : window.confirm('This persona draft was never saved. Start a new draft anyway?');
+                : window.confirm('This persona draft was never saved. Start a new draft anyway? It will be deleted.');
             if (!ok) return;
         }
         handlers.onNewDraft?.();
+    });
+}
+
+/** Block Character/Persona switching while a save runs. */
+function _setKindToggleDisabled(disabled) {
+    document.querySelectorAll('#ccs_kind_toggle .ccs-kind-btn').forEach(btn => {
+        btn.disabled = disabled;
+        btn.title = disabled ? 'Saving the persona…' : (btn.dataset.kind === 'persona'
+            ? 'Design your own user persona (no character needed)'
+            : 'Build or edit a character card (uses the selected character)');
     });
 }
 
