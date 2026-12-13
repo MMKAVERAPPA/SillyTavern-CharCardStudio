@@ -5,7 +5,7 @@
 
 import {
     getSession, addMessage, removeMessage, updateMessage,
-    generateId, saveSession, updateSession,
+    generateId, saveSession, updateSession, isPersonaSession,
 } from '../core/session.js';
 import { isLocked } from '../core/multi-tab.js';
 import { cancelAllGenerations, isGenerating } from '../core/silent-generation.js';
@@ -737,7 +737,7 @@ async function _handleDraftAction(action, draftId, buttonEl) {
                     statusEl.dataset.status = 'applied';
                 }
                 draftCard?.querySelectorAll('.ccs-btn').forEach(btn => btn.disabled = true);
-                showToast('Draft applied to card!', 'success');
+                showToast(isPersonaSession() ? 'Draft applied to persona. Use Save as Persona to add it to SillyTavern.' : 'Draft applied to card!', 'success');
             } else {
                 showToast('Failed to apply draft.', 'error');
             }

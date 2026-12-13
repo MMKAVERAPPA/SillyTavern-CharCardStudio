@@ -648,6 +648,11 @@ export const TOOL_REMINDER = `Remember: use tool_call blocks to perform actions.
 import { AGENT_IDENTITY, FIELD_KNOWLEDGE, FORMAT_RULES, NAMING_RULES, CREATIVE_PRINCIPLES } from './identity.js';
 import { JANITOR_PROMPT, HTML_PROMPT, IMAGEPROMPT_PROMPT } from './mode-prompts.js';
 import { buildMemoryBlock } from '../core/session-memory.js';
+import { isPersonaSession } from '../core/session.js';
+import {
+  PERSONA_IDENTITY, PERSONA_FIELD_KNOWLEDGE, PERSONA_PHASE_PROMPTS,
+  getPersonaToolDefinitions, WORLD_CONTEXT_CHAR_BUDGET,
+} from './persona-prompts.js';
 
 /**
  * Assembles the full system prompt from all layers.
@@ -666,6 +671,11 @@ import { buildMemoryBlock } from '../core/session-memory.js';
  */
 export async function buildSystemPrompt(session, opts = {}) {
   const mode = session?.mode || 'studio';
+
+  // ─── Persona mode: separate prompt stack (no character card involved) ───
+  if (isPersonaSession(session)) {
+    return _buildPersonaPrompt(session, opts);
+  }
 
   // ─── Non-Studio modes: simplified prompt (identity + mode instructions + memory) ───
   if (mode !== 'studio') {
@@ -839,6 +849,101 @@ async function _buildDynamicSuffix(session, phase, format) {
   }
 
   // ── Layer 6: Session memory ────────────────────────────────────────────────
+  try {
+    const memBlock = await buildMemoryBlock(session);
+    if (memBlock) parts.push(memBlock);
+  } catch (err) {
+    console.warn('[CCS] Failed to load session memory:', err.message);
+  }
+
+  return parts.join('\n');
+}
+
+// ─── Persona Mode Prompt ─────────────────────────────────────────────────────
+
+async function _buildPersonaPrompt(session, opts = {}) {
+  const format = session?.cardFormat || 'prose';
+  const phase = PERSONA_PHASE_PROMPTS[session?.phase] ? session.phase : 'ideate';
+
+  const dynamicSuffix = await _buildPersonaDynamicSuffix(session, phase, format);
+  if (opts.dynamicOnly) return dynamicSuffix;
+
+  const stablePrefix = [
+    PERSONA_IDENTITY,
+    PERSONA_FIELD_KNOWLEDGE,
+    PERSONA_PHASE_PROMPTS[phase],
+    getPersonaToolDefinitions(phase),
+  ].join('\n');
+
+  return stablePrefix + '\n' + dynamicSuffix;
+}
+
+async function _buildPersonaDynamicSuffix(session, phase, format) {
+  const parts = [];
+
+  // Session context (must start with the SESSION CONTEXT marker — see agent.js)
+  const ctxLines = [
+    'Session type: PERSONA (the user\'s own character — not a character card)',
+    `Current Phase: ${phase}`,
+    `Active Format: ${format === 'plist' ? 'PList' : 'Prose'}`,
+  ];
+  const pillars = session?.pillarStates || [];
+  if (pillars.length) {
+    const fmt = p => `${p.name}${p.summary ? ` (${p.summary})` : ''}`;
+    const done = pillars.filter(p => p.status === 'done');
+    const open = pillars.filter(p => p.status === 'pending' || p.status === 'in_progress');
+    if (done.length) ctxLines.push(`Covered: ${done.map(fmt).join('; ')}`);
+    if (open.length) ctxLines.push(`Still open: ${open.map(p => p.name).join(', ')}`);
+  }
+  parts.push(`\n━━━ SESSION CONTEXT ━━━\n${ctxLines.join('\n')}`);
+
+  // Persona fields applied so far
+  const pf = session?.personaFields || {};
+  if (pf.name || pf.description || pf.title) {
+    parts.push(`\n━━━ CURRENT PERSONA ━━━\nName: ${pf.name || '(not set)'}\nTitle: ${pf.title || '(none)'}\nDescription:\n${pf.description || '(not written yet)'}`);
+  }
+
+  // Concept brief + annotations
+  if (session?.conceptBrief) {
+    let briefBlock = `\n━━━ CONCEPT BRIEF ━━━\n${session.conceptBrief}`;
+    if (session.briefAnnotation?.trim()) {
+      briefBlock += `\n\n[USER ANNOTATIONS — read these before responding and incorporate them]\n${session.briefAnnotation.trim()}`;
+    }
+    parts.push(briefBlock);
+  } else if (session?.briefAnnotation?.trim()) {
+    parts.push(`\n━━━ USER NOTES ━━━\n${session.briefAnnotation.trim()}`);
+  }
+
+  // Optional world context from a selected World Info book
+  if (session?.lorebookName) {
+    try {
+      const { getLorebookEntries } = await import('../core/lorebook.js');
+      const { entries } = await getLorebookEntries(false);
+      const usable = (entries || []).filter(e => e.enabled !== false && (e.content || '').trim());
+      // Constant entries first (usually the setting overview), then by order
+      usable.sort((a, b) => (b.constant - a.constant) || ((b.order ?? 100) - (a.order ?? 100)));
+      const lines = [];
+      let used = 0;
+      let included = 0;
+      for (const e of usable) {
+        const block = `• ${e.name || 'Untitled'}${e.keys?.length ? ` [${e.keys.slice(0, 4).join(', ')}]` : ''}\n${e.content.trim()}`;
+        if (used + block.length > WORLD_CONTEXT_CHAR_BUDGET) break;
+        lines.push(block);
+        used += block.length;
+        included++;
+      }
+      const more = usable.length - included;
+      parts.push(
+        `\n━━━ WORLD CONTEXT: "${session.lorebookName}" (${usable.length} entries) ━━━\n` +
+        `The user plays in this world. Make the persona fit it.\n` +
+        (lines.length ? lines.join('\n\n') : '(no readable entries)') +
+        (more > 0 ? `\n[${more} more entries not shown — use ccs_read_lore_entries if needed]` : ''),
+      );
+    } catch (_) {
+      // World context is best-effort
+    }
+  }
+
   try {
     const memBlock = await buildMemoryBlock(session);
     if (memBlock) parts.push(memBlock);

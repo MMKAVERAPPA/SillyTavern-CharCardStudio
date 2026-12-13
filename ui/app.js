@@ -6,8 +6,10 @@
 import {
     getSession, loadSession, clearCurrentSession, saveSession,
     setMode, setPhase, updateSession, onSessionChange, hashString,
-    swapModeHistory,
+    swapModeHistory, isPersonaSession,
 } from '../core/session.js';
+import { getSessionKind, setSessionKind, getActivePersonaSessionId } from '../core/persona.js';
+import { renderPersonaPanel, resetPersonaPanelState, getPersonaWelcome, getPersonaChips } from './persona-panel.js';
 import { acquireLock, releaseLock, isLocked, onLockConflict } from '../core/multi-tab.js';
 import { calculateProgress, getSubProgress, addWorldPillar, removeWorldPillar } from '../core/pillars.js';
 import { getLorebookEntries, getLorebookTokenBudget, detectRecursion, listWorldInfoBooks, createWorldInfoBook, updateLorebookEntry, deleteLorebookEntry } from '../core/lorebook.js';
@@ -101,13 +103,43 @@ export async function openStudio() {
         return;
     }
 
-    // Detect current ST character
-    const ctx = SillyTavern?.getContext?.();
-    const character = ctx?.characters?.[ctx?.characterId];
-    const avatar = character?.avatar || null;
-    const name = character?.name || 'Unknown Character';
+    // Load the session for the chosen kind: Persona sessions have their own
+    // key and never need (or touch) a selected character.
+    await _loadSessionForKind(getSessionKind());
 
-    // Load (or create) session for this character
+    // Show window
+    window_el.style.display = 'flex';
+    _isOpen = true;
+
+    await _afterSessionLoaded();
+}
+
+/**
+ * Load (or create) the session for a kind. Character: the currently selected
+ * ST character (no session if none is selected). Persona: the active persona
+ * draft, independent of any character.
+ * @param {'character'|'persona'} kind
+ * @param {{ forceNew?: boolean }} [opts]
+ */
+async function _loadSessionForKind(kind, { forceNew = false } = {}) {
+    // Reset per-session caches so a new session doesn't show stale lore data
+    _loreCache = null;
+    _lastLorebookName = null;
+    const banner = el('ccs_readonly_banner');
+    if (banner) banner.style.display = 'none';
+
+    let avatar = null;
+    let name = '';
+    if (kind === 'persona') {
+        avatar = getActivePersonaSessionId(forceNew);
+        name = '';
+    } else {
+        const ctx = SillyTavern?.getContext?.();
+        const character = ctx?.characters?.[ctx?.characterId];
+        avatar = character?.avatar || null;
+        name = character?.name || 'Unknown Character';
+    }
+
     if (avatar) {
         await loadSession(avatar, name);
 
@@ -119,15 +151,45 @@ export async function openStudio() {
         const locked = acquireLock(avatar);
         if (!locked) {
             // Show read-only banner
-            const banner = el('ccs_readonly_banner');
             if (banner) banner.style.display = 'flex';
         }
     }
+}
 
-    // Show window
-    window_el.style.display = 'flex';
-    _isOpen = true;
+/**
+ * Switch the Studio between Character and Persona sessions.
+ * @param {'character'|'persona'} kind
+ * @param {{ forceNew?: boolean }} [opts] - forceNew: start a fresh persona draft
+ */
+export async function switchSessionKind(kind, { forceNew = false } = {}) {
+    kind = kind === 'persona' ? 'persona' : 'character';
+    const current = getSession();
+    const currentKind = isPersonaSession(current) ? 'persona' : 'character';
+    if (kind === currentKind && current && !forceNew) return;
 
+    if (isGenerating()) {
+        cancelAllGenerations();
+        showToast('Generation cancelled', 'info', 2000);
+    }
+
+    setSessionKind(kind);
+    if (current) {
+        await saveSession(true);
+        clearCurrentSession();
+    }
+    releaseLock();
+    if (forceNew) resetPersonaPanelState();
+
+    await _loadSessionForKind(kind, { forceNew });
+    if (_isOpen) await _afterSessionLoaded();
+
+    if (kind === 'character' && !getSession()) {
+        showToast('No character selected. Select a character in SillyTavern, or use Persona mode.', 'warning', 5000);
+    }
+}
+
+/** Render everything after a session (re)load. */
+async function _afterSessionLoaded() {
     // Detect mobile on open
     _detectMobile();
 
@@ -185,18 +247,38 @@ export function isOpen() {
 
 function _renderTopBar() {
     const session = getSession();
+    const persona = isPersonaSession(session);
+
+    // Character / Persona toggle
+    document.querySelectorAll('#ccs_kind_toggle .ccs-kind-btn').forEach(btn => {
+        const active = btn.dataset.kind === (persona ? 'persona' : 'character');
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-checked', active ? 'true' : 'false');
+    });
 
     // Character name
     const nameEl = el('ccs_char_name');
     if (nameEl) {
-        nameEl.textContent = session?.characterName || 'No character';
+        nameEl.textContent = persona
+            ? (session.personaFields?.name || session.characterName || 'New persona')
+            : (session?.characterName || 'No character');
+        nameEl.title = persona ? 'Persona being designed' : 'Current character';
     }
 
-    // Mode selector
+    // Mode selector (character-card modes; hidden in Persona mode)
     const modeEl = el('ccs_mode_select');
+    if (modeEl) modeEl.style.display = persona ? 'none' : '';
     if (modeEl && session?.mode) {
         modeEl.value = session.mode;
     }
+
+    const conceptHeader = el('ccs_concept_tab')?.querySelector('.ccs-panel-header h4');
+    if (conceptHeader) conceptHeader.textContent = persona ? 'Persona Topics' : 'Character Pillars';
+
+    // "Card" tab becomes "Persona" in Persona mode
+    document.querySelectorAll('[data-tab="card"] span, [data-mobile-tab="card"] span').forEach(span => {
+        span.textContent = persona ? 'Persona' : 'Card';
+    });
 
     // Progress
     _updateProgress();
@@ -377,8 +459,10 @@ function _renderConceptTab() {
 
     let html = '';
 
-    // AI Scorecard
-    if (session?.aiReview) {
+    // AI Scorecard (character cards only)
+    if (isPersonaSession(session)) {
+        // no scorecard for personas
+    } else if (session?.aiReview) {
         const rev = session.aiReview;
         html += `<div class="ccs-scorecard">
             <div class="ccs-scorecard-header">
@@ -426,7 +510,7 @@ function _renderConceptTab() {
         const TYPE_LABELS = { A: 'Type A: Single Char', B: 'Type B: Multi-Cast', C: 'Type C: Scenario', D: 'Type D: NPC', E: 'Type E: Universe' };
         ctxBadges.push(`<span class="ccs-badge ccs-badge--info" title="Card type">${TYPE_LABELS[session.cardType] || `Type ${session.cardType}`}</span>`);
     }
-    if (session?.targetPlatform) {
+    if (session?.targetPlatform && !isPersonaSession(session)) {
         const plat = session.targetPlatform === 'janitorai' ? 'JanitorAI' : 'SillyTavern';
         ctxBadges.push(`<span class="ccs-badge ccs-badge--secondary" title="Target platform">${plat}</span>`);
     }
@@ -482,8 +566,8 @@ function _renderConceptTab() {
         </div>
     </details>`;
 
-    // Audit & Review actions
-    html += `<div style="margin-bottom: 16px; display: flex; gap: 8px; justify-content: center;">
+    // Audit & Review actions (character cards only)
+    if (!isPersonaSession(session)) html += `<div style="margin-bottom: 16px; display: flex; gap: 8px; justify-content: center;">
         <button class="ccs-btn ccs-btn--secondary" id="ccs_audit_btn"><i class="fa-solid fa-shield-halved"></i> Run Coherence Audit</button>
         <button class="ccs-btn ccs-btn--accent" id="ccs_review_btn"><i class="fa-solid fa-star-half-stroke"></i> Run AI Review</button>
     </div>`;
@@ -491,7 +575,7 @@ function _renderConceptTab() {
 
     // Structural pillars section
     html += `<div class="ccs-pillar-section">`;
-    html += `<div class="ccs-pillar-section-header">Structural Fields <span class="ccs-pillar-section-count">${sub.structural.done}/${sub.structural.total - sub.structural.skipped}</span></div>`;
+    html += `<div class="ccs-pillar-section-header">${isPersonaSession(session) ? 'Interview Topics' : 'Structural Fields'} <span class="ccs-pillar-section-count">${sub.structural.done}/${sub.structural.total - sub.structural.skipped}</span></div>`;
     html += structural.map(p => _renderPillarItem(p, STATUS_ICONS)).join('');
     html += `</div>`;
 
@@ -847,6 +931,16 @@ function _renderCardTab() {
     const fieldsEl = el('ccs_card_fields');
     const tokensEl = el('ccs_card_tokens');
     if (!fieldsEl) return;
+
+    // Persona mode: persona fields + Save as Persona, no character card
+    const cardHeader = el('ccs_card_tab')?.querySelector('.ccs-panel-header h4');
+    if (cardHeader) cardHeader.textContent = isPersonaSession(session) ? 'Persona' : 'Card Fields';
+    if (isPersonaSession(session)) {
+        renderPersonaPanel(fieldsEl, tokensEl, {
+            onNewDraft: () => switchSessionKind('persona', { forceNew: true }),
+        });
+        return;
+    }
 
     if (!session?.characterAvatar) {
         fieldsEl.innerHTML = '<p class="ccs-empty-state">No character selected.</p>';
@@ -1987,6 +2081,19 @@ export function bindAppEvents() {
         });
     }
 
+    // Character / Persona toggle
+    const kindToggle = el('ccs_kind_toggle');
+    if (kindToggle) {
+        kindToggle.addEventListener('click', (e) => {
+            const btn = e.target.closest('.ccs-kind-btn');
+            if (!btn) return;
+            switchSessionKind(btn.dataset.kind).catch(err => {
+                console.error('[CCS] Failed to switch session kind:', err);
+                showToast(`Could not switch: ${err.message}`, 'error');
+            });
+        });
+    }
+
     // Mode selector
     const modeEl = el('ccs_mode_select');
     if (modeEl) {
@@ -2130,6 +2237,10 @@ export function bindAppEvents() {
         clearTimeout(_renderDebounce);
         _renderDebounce = setTimeout(() => {
             _updateProgress();
+            if (isPersonaSession(session)) {
+                const nameEl = el('ccs_char_name');
+                if (nameEl) nameEl.textContent = session.personaFields?.name || 'New persona';
+            }
             _syncScratchpad();
             syncContextBar();
             // Only re-render the currently visible tab (Bug 10: active-tab-only)
@@ -2195,6 +2306,7 @@ function _handleResize() {
 async function _updateModeUI(mode) {
     const session = getSession();
     const hasMessages = session?.messages?.length > 0;
+    const persona = isPersonaSession(session);
 
     // Update welcome screen content
     const welcomeEl = el('ccs_welcome');
@@ -2203,7 +2315,7 @@ async function _updateModeUI(mode) {
             _defaultWelcomeHtml = welcomeEl.innerHTML;
         }
         if (!hasMessages) {
-            const welcomeHtml = await getWelcomeForMode(mode);
+            const welcomeHtml = persona ? getPersonaWelcome() : await getWelcomeForMode(mode);
             if (welcomeHtml) {
                 welcomeEl.innerHTML = welcomeHtml;
                 welcomeEl.style.display = '';
@@ -2220,7 +2332,7 @@ async function _updateModeUI(mode) {
     // Update suggestion chips
     const chipsEl = el('ccs_chips');
     if (chipsEl) {
-        const chips = await getChipsForMode(mode);
+        const chips = persona ? getPersonaChips() : await getChipsForMode(mode);
         if (chips && chips.length > 0) {
             chipsEl.innerHTML = chips.map(c => `
                 <button class="ccs-chip" data-chip="${c.text}">
@@ -2239,6 +2351,10 @@ async function _updateModeUI(mode) {
     const ctxBar = el('ccs_context_bar');
     if (ctxBar) {
         ctxBar.style.display = mode === 'studio' ? '' : 'none';
+        // Persona mode only has the Ideate and Build phases
+        ctxBar.querySelectorAll('.ccs-context-pill[data-phase="lore"], .ccs-context-pill[data-phase="audit"]').forEach(pill => {
+            pill.style.display = persona ? 'none' : '';
+        });
     }
 
     // Disable input for blocked modes
@@ -2249,6 +2365,8 @@ async function _updateModeUI(mode) {
         inputEl.disabled = blocked;
         inputEl.placeholder = blocked
             ? 'This mode is not yet available.'
+            : persona
+                ? 'Describe the persona you want to play...'
             : mode === 'studio'
                 ? 'Describe your character idea...'
                 : `Ask me to ${_getModeAction(mode)}...`;
