@@ -579,7 +579,8 @@ async function toolReadLoreEntries(params) {
     }
 
     const lines = entries.map(e => {
-      const keyArr = Array.isArray(e.key) ? e.key : (e.key ? [e.key] : []);
+      const rawKeys = e.keys ?? e.key; // getLorebookEntries() normalizes to `keys`
+      const keyArr = Array.isArray(rawKeys) ? rawKeys : (rawKeys ? [rawKeys] : []);
       const keys = keyArr.join(', ') || 'none';
       const content = params.include_content !== false 
         ? `\n  Content: ${String(e.content).substring(0, 300)}` 
