@@ -350,9 +350,24 @@ function _buildMessageArray(systemPrompt, session) {
  * Auto-summarize old messages and store in session.autoSummary.
  * Runs in background (does not block the agent loop).
  */
+let _summarizeInFlight = false; // only one background summarization at a time
+
 async function _autoSummarize(history, keepRecent) {
   const session = getSession();
   if (!session) return;
+  // Guard: this is fired (un-awaited) from both _buildMessageArray and the
+  // agent loop on every send once history is large. With a slow API the calls
+  // stacked up as parallel generations; skip while one is already running.
+  if (_summarizeInFlight) return;
+  _summarizeInFlight = true;
+  try {
+    await _autoSummarizeNow(session, history, keepRecent);
+  } finally {
+    _summarizeInFlight = false;
+  }
+}
+
+async function _autoSummarizeNow(session, history, keepRecent) {
 
   const oldMessages = history.slice(0, -keepRecent);
   let contentToSummarize = '';

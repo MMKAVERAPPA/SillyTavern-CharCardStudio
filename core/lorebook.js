@@ -417,14 +417,17 @@ export async function detectRecursion(entries) {
     const chains = [];
     const warnings = [];
     const triggerMap = new Map();
+    const nameOf = new Map(enabledEntries.map(e => [e.uid, e.name || `uid:${e.uid}`]));
+    const lowerContent = enabledEntries.map(e => (e.content || '').toLowerCase());
 
-    for (const entry of enabledEntries) {
+    for (let i = 0; i < enabledEntries.length; i++) {
+        const entry = enabledEntries[i];
         const triggered = [];
         for (const other of enabledEntries) {
             if (other.uid === entry.uid) continue;
             // Check if THIS entry's content triggers the OTHER entry's keys
             for (const key of (other.keys || [])) {
-                if (key && key.length >= 2 && entry.content.toLowerCase().includes(key.toLowerCase())) {
+                if (key && key.length >= 2 && lowerContent[i].includes(String(key).toLowerCase())) {
                     triggered.push(other.uid);
                     break;
                 }
@@ -433,50 +436,89 @@ export async function detectRecursion(entries) {
         if (triggered.length > 0) triggerMap.set(entry.uid, triggered);
     }
 
-    // Bug H fix: Replace recursive walkChain (exponential Set copies, stack-overflow
-    // risk on dense lorebooks) with an iterative DFS using an explicit work stack.
-    // Each stack frame is [uid, visitedSet, depth, pathArray].
-    const walkChainIterative = (startUid, startName) => {
-        let localMaxDepth = 0;
-        const stack = [[startUid, new Set(), 0, [startName]]];
+    // CRASH FIX: the previous implementation enumerated every simple path from
+    // every entry (one stack frame + Set copy + path copy per path, and one
+    // warning string per cycle closure). That is exponential in the number of
+    // cross-references: a 96-entry lorebook where each entry mentions 2-3 others
+    // reached >3 GB of heap within seconds and froze/crashed the tab. It ran on
+    // every Lore tab render, i.e. on studio open and on every ccs:card-updated
+    // (fired by tool calls such as ccs_write_brief during a chat send).
+    //
+    // Now: (1) recursion depth = BFS level count from each entry, which is the
+    // number of recursion passes ST actually performs (O(V·(V+E)) total);
+    // (2) cycles = back edges of one backtracking DFS (O(V+E)), capped.
+    const MAX_CYCLE_WARNINGS = 10;
+    let cycleCount = 0;
 
+    // (2) Cycle detection — iterative DFS with backtracking, no per-frame copies.
+    const done = new Set();
+    for (const startEntry of enabledEntries) {
+        const startUid = startEntry.uid;
+        if (done.has(startUid)) continue;
+        const path = [startUid];
+        const inPath = new Set([startUid]);
+        const stack = [[startUid, 0]];
         while (stack.length > 0) {
-            const [uid, visited, depth, path] = stack.pop();
-
-            if (visited.has(uid)) {
-                warnings.push(`Circular recursion detected: ${path.join(' -> ')} -> loops to uid:${uid}`);
-                localMaxDepth = Math.max(localMaxDepth, depth);
-                continue;
-            }
-
-            const newVisited = new Set(visited);
-            newVisited.add(uid);
-            localMaxDepth = Math.max(localMaxDepth, depth);
-
-            for (const nextUid of (triggerMap.get(uid) || [])) {
-                const nextEntry = enabledEntries.find(e => e.uid === nextUid);
-                const nextName = nextEntry?.name || `uid:${nextUid}`;
-                stack.push([nextUid, newVisited, depth + 1, [...path, nextName]]);
+            const frame = stack[stack.length - 1];
+            const neighbors = triggerMap.get(frame[0]) || [];
+            if (frame[1] < neighbors.length) {
+                const next = neighbors[frame[1]++];
+                if (inPath.has(next)) {
+                    cycleCount++;
+                    if (cycleCount <= MAX_CYCLE_WARNINGS) {
+                        const cycle = path.slice(path.indexOf(next)).map(u => nameOf.get(u) || `uid:${u}`);
+                        warnings.push(`Circular recursion detected: ${cycle.join(' -> ')} -> loops to ${nameOf.get(next) || `uid:${next}`}`);
+                    }
+                } else if (!done.has(next)) {
+                    path.push(next);
+                    inPath.add(next);
+                    stack.push([next, 0]);
+                }
+            } else {
+                stack.pop();
+                path.pop();
+                inPath.delete(frame[0]);
+                done.add(frame[0]);
             }
         }
+    }
+    if (cycleCount > MAX_CYCLE_WARNINGS) {
+        warnings.push(`…and ${cycleCount - MAX_CYCLE_WARNINGS} more circular recursion loop(s) not listed`);
+    }
 
-        return localMaxDepth;
-    };
-
+    // (1) Recursion depth — BFS levels from each entry.
     let maxDepth = 0;
 
     for (const entry of enabledEntries) {
-        const depth = walkChainIterative(entry.uid, entry.name || `uid:${entry.uid}`);
+        const seen = new Set([entry.uid]);
+        let frontier = [entry.uid];
+        let depth = 0;
+        while (frontier.length > 0) {
+            const nextFrontier = [];
+            for (const uid of frontier) {
+                for (const nextUid of (triggerMap.get(uid) || [])) {
+                    if (!seen.has(nextUid)) {
+                        seen.add(nextUid);
+                        nextFrontier.push(nextUid);
+                    }
+                }
+            }
+            if (nextFrontier.length > 0) depth++;
+            frontier = nextFrontier;
+        }
         if (depth > 1) {
             chains.push({ uid: entry.uid, name: entry.name || `uid:${entry.uid}`, depth });
             maxDepth = Math.max(maxDepth, depth);
         }
     }
 
-    for (const chain of chains) {
-        if (chain.depth > 3) {
-            warnings.push(`"${chain.name}" has recursion depth ${chain.depth} — consider enabling preventRecursion`);
-        }
+    const MAX_DEPTH_WARNINGS = 10;
+    const deepChains = chains.filter(c => c.depth > 3).sort((a, b) => b.depth - a.depth);
+    for (const chain of deepChains.slice(0, MAX_DEPTH_WARNINGS)) {
+        warnings.push(`"${chain.name}" has recursion depth ${chain.depth} — consider enabling preventRecursion`);
+    }
+    if (deepChains.length > MAX_DEPTH_WARNINGS) {
+        warnings.push(`…and ${deepChains.length - MAX_DEPTH_WARNINGS} more entries with recursion depth > 3`);
     }
 
     if (maxDepth > 3) console.warn(`[CCS] Lorebook recursion: max depth ${maxDepth}`, chains);

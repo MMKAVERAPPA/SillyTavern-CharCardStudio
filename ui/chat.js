@@ -212,7 +212,7 @@ export function renderMessages() {
 
     // Re-render all messages
     messages.forEach(msg => {
-        const el = _createMessageElement(msg);
+        const el = _safeCreateMessageElement(msg);
         container.appendChild(el);
     });
 
@@ -230,7 +230,7 @@ export function appendMessage(message) {
     const welcome = el('ccs_welcome');
     if (welcome) welcome.style.display = 'none';
 
-    const msgEl = _createMessageElement(message);
+    const msgEl = _safeCreateMessageElement(message);
     container.appendChild(msgEl);
     _scrollToBottom();
 }
@@ -280,6 +280,28 @@ export function setSuggestionChips(chips) {
 }
 
 // ─── Message Rendering ────────────────────────────────────────────────────────
+
+/**
+ * Crash guard: render one message, falling back to escaped plain text if the
+ * markdown/sanitize pipeline throws (e.g. non-string content from an old
+ * session), so one bad message cannot break the whole chat render.
+ */
+function _safeCreateMessageElement(message) {
+    try {
+        return _createMessageElement(message);
+    } catch (err) {
+        console.error('[CCS] Failed to render message, using plain-text fallback:', message?.id, err);
+        const div = document.createElement('div');
+        div.className = `ccs-message ccs-message--${message?.role || 'system'}`;
+        if (message?.id) div.dataset.messageId = message.id;
+        const content = document.createElement('div');
+        content.className = 'ccs-message-content';
+        const raw = message?.content;
+        content.textContent = typeof raw === 'string' ? raw : JSON.stringify(raw ?? '');
+        div.appendChild(content);
+        return div;
+    }
+}
 
 function _createMessageElement(message) {
     const div = document.createElement('div');
