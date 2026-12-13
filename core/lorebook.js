@@ -174,6 +174,11 @@ export async function createWorldInfoBook(name) {
 
     const bookName = name.trim();
     try {
+        // Never overwrite an existing book: /api/worldinfo/edit replaces the whole file.
+        const existing = await listWorldInfoBooks();
+        if (existing.some(b => String(b?.name ?? b).toLowerCase() === bookName.toLowerCase())) {
+            return { success: false, error: `A lorebook named "${bookName}" already exists` };
+        }
         const resp = await fetch('/api/worldinfo/edit', {
             method: 'POST',
             headers: _getHeaders(),
