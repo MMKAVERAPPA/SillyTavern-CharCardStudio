@@ -759,7 +759,7 @@ async function _handleDraftAction(action, draftId, buttonEl) {
             }
             if (field && _onSendCallback) {
                 draftCard?.remove();
-                await _sendMessage(`Please regenerate the ${field} field with a different approach.`);
+                await sendMessage(`Please regenerate the ${field} field with a different approach.`);
             }
             break;
         }
@@ -1175,8 +1175,18 @@ async function _submitAvatarGeneration(card) {
         const negativeArg = negative ? ` negative="${negative.replace(/"/g, '\'')}" ` : ' ';
         const sdCommand = `/sd${negativeArg}${positive}`;
 
-        // Execute via ST's executeSlashCommandsOnChatInput if available, else inject into input box
-        if (typeof ctx.executeSlashCommandsOnChatInput === 'function') {
+        // Execute via ST's slash command API. executeSlashCommandsOnChatInput was never part of
+        // getContext(); executeSlashCommandsWithOptions is the supported entry point.
+        // Last resort: inject into ST's input box.
+        if (typeof ctx.executeSlashCommandsWithOptions === 'function') {
+            const commands = ctx.SlashCommandParser?.commands;
+            if (commands && !commands['sd']) {
+                throw new Error('Image Generation extension not found. Enable the Image Generation extension in ST first.');
+            }
+            // Escape pipes so the prompt isn't split into a command pipeline.
+            // Parser/execution errors throw and are reported by the catch below.
+            await ctx.executeSlashCommandsWithOptions(sdCommand.replace(/\|/g, '\\|'), { handleParserErrors: false, handleExecutionErrors: false });
+        } else if (typeof ctx.executeSlashCommandsOnChatInput === 'function') {
             await ctx.executeSlashCommandsOnChatInput(sdCommand);
         } else {
             // Fallback: inject into ST's #send_textarea and trigger send

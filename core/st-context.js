@@ -21,3 +21,36 @@
 export function getCtx() {
     return SillyTavern?.getContext?.() ?? null;
 }
+
+/**
+ * Return the selected character's card fields as stored on the card, keyed like
+ * ST's getCharacterCardFields() (description, personality, scenario, firstMessage,
+ * mesExamples, system, creatorNotes, charDepthPrompt, alternateGreetings).
+ *
+ * ST's getCharacterCardFields() is meant for prompt building: it substitutes
+ * {{char}}/{{user}} macros, applies per-chat scenario/example overrides and returns
+ * an empty system prompt unless "Prefer Char. Prompt" is on. An editor must read the
+ * raw values, otherwise a write-back replaces macros with literal names.
+ * Falls back to getCharacterCardFields() if the character object is unavailable.
+ * @param {object|null} [ctx]
+ * @returns {object}
+ */
+export function getRawCardFields(ctx = getCtx()) {
+    const char = ctx?.characters?.[ctx?.characterId];
+    if (!char) return ctx?.getCharacterCardFields?.() || {};
+    const data = char.data || {};
+    const str = (v) => (typeof v === 'string' ? v.trim() : '');
+    return {
+        description: str(char.description ?? data.description),
+        personality: str(char.personality ?? data.personality),
+        scenario: str(char.scenario ?? data.scenario),
+        firstMessage: str(char.first_mes ?? data.first_mes),
+        mesExamples: str(char.mes_example ?? data.mes_example),
+        system: str(data.system_prompt),
+        jailbreak: str(data.post_history_instructions),
+        version: data.character_version ?? '',
+        creatorNotes: str(data.creator_notes ?? char.creatorcomment),
+        charDepthPrompt: str(data.extensions?.depth_prompt?.prompt),
+        alternateGreetings: Array.isArray(data.alternate_greetings) ? data.alternate_greetings.map(g => str(g)) : [],
+    };
+}

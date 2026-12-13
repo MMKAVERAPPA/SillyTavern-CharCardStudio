@@ -12,6 +12,7 @@
 
 import { getSession, updateSession, hashString } from './session.js';
 import { generateTextWithProfile } from './api-router.js';
+import { getRawCardFields } from './st-context.js';
 import { validateField } from './validators.js';
 
 // ─── State ──────────────────────────────────────────────────────────────────
@@ -166,7 +167,7 @@ async function _runConflictCheck(fieldName, signal) {
   if (!session) return;
 
   const ctx = SillyTavern?.getContext?.();
-  const cardFields = ctx?.getCharacterCardFields?.() || {};
+  const cardFields = getRawCardFields(ctx) || {};
 
   // Get content of the changed field
   const fieldContent = _getFieldContent(cardFields, fieldName);
@@ -225,7 +226,7 @@ async function _runTokenCheck(fieldName, signal) {
   if (!session) return;
 
   const ctx = SillyTavern?.getContext?.();
-  const cardFields = ctx?.getCharacterCardFields?.() || {};
+  const cardFields = getRawCardFields(ctx) || {};
   const fieldContent = _getFieldContent(cardFields, fieldName);
   if (!fieldContent) return;
 
@@ -275,7 +276,7 @@ async function _runValidationCheck(fieldName) {
   if (!session) return;
 
   const ctx = SillyTavern?.getContext?.();
-  const cardFields = ctx?.getCharacterCardFields?.() || {};
+  const cardFields = getRawCardFields(ctx) || {};
   const fieldContent = _getFieldContent(cardFields, fieldName);
   if (!fieldContent) return;
 

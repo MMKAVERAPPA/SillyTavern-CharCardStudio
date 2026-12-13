@@ -22,15 +22,21 @@ import { initAgent } from './core/agent.js';
 // ST loads extensions from: /scripts/extensions/third-party/CharCardStudio/index.js
 // We need the path prefix for renderExtensionTemplateAsync.
 
+// User-scoped (data/<user>/extensions/<folder>) and global installs are both served at
+// /scripts/extensions/third-party/<folder>/, and <folder> is whatever the repo was cloned
+// as (e.g. SillyTavern-CharCardStudio), so derive it from our own module URL.
 let EXT_PATH = 'third-party/CharCardStudio';
+let _extPathFound = false;
 
 try {
     // Use import.meta.url if available (ES module context)
     if (import.meta?.url) {
         const match = new URL(import.meta.url).pathname.match(/\/scripts\/extensions\/(.+)\/[^/]+\.js$/);
-        if (match) EXT_PATH = match[1];
+        if (match) { EXT_PATH = match[1]; _extPathFound = true; }
     }
-} catch (_) {
+} catch (_) { /* fall through to script tag scan */ }
+
+if (!_extPathFound) {
     // Fallback: scan script tags
     for (const s of document.getElementsByTagName('script')) {
         if (s.src && s.src.toLowerCase().includes('charcardstudio')) {
@@ -177,7 +183,8 @@ function _subscribeToSTEvents() {
     if (!ctx) return;
 
     const es = ctx.eventSource || window.eventSource;
-    const et = ctx.event_types || window.event_types || {};
+    // eventTypes is the current name; event_types is a deprecated alias kept by ST.
+    const et = ctx.eventTypes || ctx.event_types || window.event_types || {};
 
     if (!es) {
         console.warn('[CCS] ST eventSource not available.');
@@ -225,15 +232,15 @@ function _subscribeToSTEvents() {
         }
     };
 
-    // Subscribe
+    // Subscribe. ST has no CHARACTER_SELECTED event: selecting a character emits
+    // CHAT_CHANGED ('chat_id_changed'), which covers character switches.
     if (et.CHAT_CHANGED) es.on(et.CHAT_CHANGED, onCharacterChange);
-    if (et.CHARACTER_SELECTED) es.on(et.CHARACTER_SELECTED, onCharacterChange);
     if (et.CHARACTER_EDITED) es.on(et.CHARACTER_EDITED, onCharacterEdited);
     if (et.APP_READY) es.on(et.APP_READY, onAppReady);
 
-    // Fallback string event names
-    if (!et.CHAT_CHANGED) es.on('chat_changed', onCharacterChange);
-    if (!et.CHARACTER_SELECTED) es.on('character_selected', onCharacterChange);
+    // Fallback string event names (values of event_types in ST 1.12+)
+    if (!et.CHAT_CHANGED) es.on('chat_id_changed', onCharacterChange);
+    if (!et.CHARACTER_EDITED) es.on('character_edited', onCharacterEdited);
     if (!et.APP_READY) es.on('app_ready', onAppReady);
 }
 
