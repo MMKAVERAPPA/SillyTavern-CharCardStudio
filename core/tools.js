@@ -906,7 +906,8 @@ export async function applyDraftToCard(draftId) {
         }
         // Re-render ST's character editor so its stale form can't autosave over the merge
         // (same as ST's own /char-update: select_selected_character via selectCharacterById).
-        if (typeof refreshCtx.selectCharacterById === 'function' && String(refreshCtx.characterId) === String(charId)) {
+        // Skip in group chats: selectCharacterById would leave the group and open the solo chat.
+        if (typeof refreshCtx.selectCharacterById === 'function' && !refreshCtx.groupId && String(refreshCtx.characterId) === String(charId)) {
             await refreshCtx.selectCharacterById(charId, { switchMenu: false });
         }
         console.log('[CCS] ST character data refreshed after apply');
@@ -1059,7 +1060,8 @@ export async function saveFieldDirect(fieldName, content, greetingIndex = null) 
         }
         // Re-render ST's character editor so its stale form can't autosave over the merge
         // (same as ST's own /char-update: select_selected_character via selectCharacterById).
-        if (typeof refreshCtx.selectCharacterById === 'function' && String(refreshCtx.characterId) === String(charId)) {
+        // Skip in group chats: selectCharacterById would leave the group and open the solo chat.
+        if (typeof refreshCtx.selectCharacterById === 'function' && !refreshCtx.groupId && String(refreshCtx.characterId) === String(charId)) {
             await refreshCtx.selectCharacterById(charId, { switchMenu: false });
         }
     } catch (refreshErr) {

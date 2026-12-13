@@ -49,7 +49,7 @@ export function getRawCardFields(ctx = getCtx()) {
         system: str(data.system_prompt),
         jailbreak: str(data.post_history_instructions),
         version: data.character_version ?? '',
-        creatorNotes: str(data.creator_notes ?? char.creatorcomment),
+        creatorNotes: str(data.creator_notes || char.creatorcomment),
         charDepthPrompt: str(data.extensions?.depth_prompt?.prompt),
         alternateGreetings: Array.isArray(data.alternate_greetings) ? data.alternate_greetings.map(g => str(g)) : [],
     };

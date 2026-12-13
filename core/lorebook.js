@@ -109,21 +109,21 @@ async function _saveBook(bookName, bookData) {
 
     try {
         const ctx = SillyTavern?.getContext?.();
+        // Checked write first: ST's saveWorldInfo() never looks at the HTTP status.
+        const resp = await fetch('/api/worldinfo/edit', {
+            method: 'POST',
+            headers: _getHeaders(),
+            body: JSON.stringify({ name: bookName, data: dataToSave }),
+        });
+        if (!resp.ok) {
+            console.error(`[CCS] saveBook "${bookName}" HTTP ${resp.status}`);
+            return false;
+        }
         if (typeof ctx?.saveWorldInfo === 'function') {
-            // Save through ST so its worldInfoCache is updated and WORLDINFO_UPDATED fires.
-            // A raw /api/worldinfo/edit leaves ST's cache stale: prompts and the WI editor keep
-            // the old entries, and the next ST-side save of this book overwrites our changes.
+            // Then sync through ST so its worldInfoCache is updated and WORLDINFO_UPDATED fires.
+            // Without this, prompts and the WI editor keep the old entries, and the next
+            // ST-side save of this book would overwrite our changes.
             await ctx.saveWorldInfo(bookName, dataToSave, true);
-        } else {
-            const resp = await fetch('/api/worldinfo/edit', {
-                method: 'POST',
-                headers: _getHeaders(),
-                body: JSON.stringify({ name: bookName, data: dataToSave }),
-            });
-            if (!resp.ok) {
-                console.error(`[CCS] saveBook "${bookName}" HTTP ${resp.status}`);
-                return false;
-            }
         }
     } catch (e) {
         console.error(`[CCS] saveBook "${bookName}" error:`, e);
@@ -174,9 +174,14 @@ export async function createWorldInfoBook(name) {
 
     const bookName = name.trim();
     try {
-        // Never overwrite an existing book: /api/worldinfo/edit replaces the whole file.
-        const existing = await listWorldInfoBooks();
-        if (existing.some(b => String(b?.name ?? b).toLowerCase() === bookName.toLowerCase())) {
+        // Never overwrite an existing book: /api/worldinfo/edit replaces the whole file,
+        // keyed by the sanitized file name (the listed "name" can differ from the file name).
+        const listResp = await fetch('/api/worldinfo/list', { method: 'POST', headers: _getHeaders(), body: JSON.stringify({}) });
+        if (!listResp.ok) return { success: false, error: `Could not check existing lorebooks (HTTP ${listResp.status})` };
+        const existing = await listResp.json();
+        const norm = (v) => String(v ?? '').replace(/[<>:"/\\|?*\u0000-\u001F]/g, '').replace(/\.json$/i, '').trim().toLowerCase();
+        const target = norm(bookName);
+        if ((Array.isArray(existing) ? existing : []).some(b => norm(b?.file_id) === target || norm(b?.name ?? b) === target)) {
             return { success: false, error: `A lorebook named "${bookName}" already exists` };
         }
         const resp = await fetch('/api/worldinfo/edit', {
