@@ -909,6 +909,7 @@ class LoreGraphV2 {
     _render() {
         const ctx = this.ctx;
         const dpr = this.dpr;
+        this._pal = _graphPalette(this.overlayEl);
         ctx.save();
         ctx.scale(dpr, dpr);
         ctx.clearRect(0, 0, this.W, this.H);
@@ -1036,7 +1037,7 @@ class LoreGraphV2 {
         const gs = GRID_SIZE;
         const startX = ((-this.vpX / this.scale) % gs + gs) % gs;
         const startY = ((-this.vpY / this.scale) % gs + gs) % gs;
-        ctx.strokeStyle = 'rgba(255,255,255,0.04)';
+        ctx.strokeStyle = this._pal.grid;
         ctx.lineWidth = 0.5 / this.scale;
         ctx.beginPath();
         for (let x = startX - gs; x < this.W / this.scale + gs; x += gs) {
@@ -1166,7 +1167,7 @@ class LoreGraphV2 {
             ctx.fillStyle = isSimActive ? _simPassColor(isSimActive) : baseColor;
             ctx.fillRect(x, y, nw, nh);
             if (isSelected) {
-                ctx.strokeStyle = '#a78bfa';
+                ctx.strokeStyle = this._pal.selected;
                 ctx.lineWidth = 3;
                 ctx.strokeRect(x, y, nw, nh);
             }
@@ -1176,9 +1177,9 @@ class LoreGraphV2 {
 
         const r = NODE_R / this.scale;
 
-        // ── LOD 1+2: Dark card background ──
+        // ── LOD 1+2: Card background (theme surface) ──
         const isSimActive = this._getSimPassForUid(node.uid);
-        ctx.fillStyle = isSimActive ? _simPassColor(isSimActive) : 'rgba(18,20,28,0.92)';
+        ctx.fillStyle = isSimActive ? _simPassColor(isSimActive) : this._pal.nodeBg;
         _roundRect(ctx, x, y, nw, nh, r);
         ctx.fill();
 
@@ -1198,7 +1199,7 @@ class LoreGraphV2 {
 
         // Border
         const borderWidth = isSelected ? 2.5 : (node.entry.constant ? 1.8 : 1);
-        ctx.strokeStyle = isSelected ? '#a78bfa' : _hexWithAlpha(baseColor, 0.5);
+        ctx.strokeStyle = isSelected ? this._pal.selected : _hexWithAlpha(baseColor, 0.5);
         ctx.lineWidth = borderWidth / this.scale;
         ctx.setLineDash(node.entry.constant ? [4, 2] : []);
         _roundRect(ctx, x, y, nw, nh, r);
@@ -1210,10 +1211,10 @@ class LoreGraphV2 {
             const textX = x + 8 / this.scale;
             const textY = y + nh / 2;
 
-            // Entry name (white, bold)
+            // Entry name (theme text color, bold)
             const nameFS = Math.max(9, 12 / this.scale);
             ctx.font = `700 ${nameFS}px 'Inter', sans-serif`;
-            ctx.fillStyle = isDisabled ? '#555' : '#fff';
+            ctx.fillStyle = isDisabled ? this._pal.textDim : this._pal.text;
             ctx.textBaseline = 'middle';
             const maxNameW = nw - 16 / this.scale;
             ctx.fillText(_abbreviateCanvas(ctx, node.name, maxNameW), textX, textY - 6 / this.scale);
@@ -1221,7 +1222,7 @@ class LoreGraphV2 {
             // Token count (dim)
             const tokenFS = Math.max(7, 9 / this.scale);
             ctx.font = `${tokenFS}px 'Inter', sans-serif`;
-            ctx.fillStyle = '#666';
+            ctx.fillStyle = this._pal.textDim;
             ctx.fillText(`~${node.tokens}t`, textX, textY + 8 / this.scale);
         }
 
@@ -1249,9 +1250,10 @@ class LoreGraphV2 {
         mc.clearRect(0, 0, mw, mh);
 
         // Background
-        mc.fillStyle = 'rgba(10,10,18,0.85)';
+        const pal = _graphPalette(this.overlayEl);
+        mc.fillStyle = pal.minimapBg;
         mc.fillRect(0, 0, mw, mh);
-        mc.strokeStyle = 'rgba(255,255,255,0.1)';
+        mc.strokeStyle = pal.minimapBorder;
         mc.lineWidth = 1;
         mc.strokeRect(0, 0, mw, mh);
 
@@ -1755,7 +1757,7 @@ class LoreGraphV2 {
 
         if (status) {
             status.textContent = `\u2705 Saved ${newKeys.length} keyword${newKeys.length !== 1 ? 's' : ''}`;
-            status.style.color = '#22c55e';
+            status.style.color = 'var(--ccs-success-text, #22c55e)';
         }
         setTimeout(() => qs('ccs_graph_kw_panel')?.classList.add('ccs-hidden'), 900);
     }
@@ -2619,7 +2621,7 @@ ${!readOnly ? `
         const octx = off.getContext('2d');
         octx.scale(2, 2);
         octx.clearRect(0, 0, offW, offH);
-        octx.fillStyle = '#0a0a12';
+        octx.fillStyle = _graphPalette(this.overlayEl).canvasBg;
         octx.fillRect(0, 0, offW, offH);
 
         // Swap canvas temporarily, render, swap back
@@ -2869,6 +2871,53 @@ function _roundRect(ctx, x, y, w, h, r) {
     ctx.lineTo(x, y + minR);
     ctx.quadraticCurveTo(x, y, x + minR, y);
     ctx.closePath();
+}
+
+// ─── Theme colors for canvas drawing ─────────────────────────────────────────
+// Canvas can't read CSS variables, so the themed colors are resolved through a
+// hidden probe element inside the overlay. Cached for a second so a theme
+// change shows up quickly without a style recalc on every frame.
+const _PAL_FALLBACK = {
+    canvasBg: '#0a0a12', nodeBg: 'rgba(18,20,28,0.92)', text: '#ffffff', textDim: '#777777',
+    selected: '#a78bfa', grid: 'rgba(255,255,255,0.04)', minimapBg: 'rgba(10,10,18,0.85)', minimapBorder: 'rgba(255,255,255,0.1)',
+};
+const _PAL_CSS = {
+    canvasBg: 'var(--ccs-bg-primary)',
+    nodeBg: 'var(--ccs-bg-secondary)',
+    text: 'var(--ccs-text-primary)',
+    textDim: 'var(--ccs-text-muted)',
+    selected: 'var(--ccs-accent-text)',
+    grid: 'color-mix(in srgb, var(--ccs-text-primary) 7%, transparent)',
+    minimapBg: 'color-mix(in srgb, var(--ccs-bg-primary) 88%, transparent)',
+    minimapBorder: 'color-mix(in srgb, var(--ccs-text-primary) 15%, transparent)',
+};
+let _palCache = null;
+let _palTime = 0;
+let _palTestCtx = null;
+
+function _graphPalette(hostEl) {
+    const now = Date.now();
+    if (_palCache && now - _palTime < 1000) return _palCache;
+    const pal = { ..._PAL_FALLBACK };
+    try {
+        if (!_palTestCtx) _palTestCtx = document.createElement('canvas').getContext('2d');
+        const probe = document.createElement('span');
+        probe.style.display = 'none';
+        (hostEl && hostEl.isConnected ? hostEl : document.body).appendChild(probe);
+        for (const [key, expr] of Object.entries(_PAL_CSS)) {
+            probe.style.color = '';
+            probe.style.color = expr;
+            const c = getComputedStyle(probe).color;
+            // Keep the fallback if the canvas can't parse the computed color
+            _palTestCtx.fillStyle = '#010203';
+            _palTestCtx.fillStyle = c;
+            if (c && _palTestCtx.fillStyle !== '#010203') pal[key] = c;
+        }
+        probe.remove();
+    } catch (_) { /* keep fallbacks */ }
+    _palCache = pal;
+    _palTime = now;
+    return pal;
 }
 
 function _hexWithAlpha(hex, alpha) {

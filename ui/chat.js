@@ -988,7 +988,7 @@ export function bindChatEvents() {
                         await navigator.clipboard.writeText(codeEl.textContent);
                         const origHtml = copyBtn.innerHTML;
                         copyBtn.innerHTML = '<i class="fa-solid fa-check"></i>';
-                        copyBtn.style.color = 'var(--ccs-success)';
+                        copyBtn.style.color = 'var(--ccs-success-text)';
                         setTimeout(() => {
                             copyBtn.innerHTML = origHtml;
                             copyBtn.style.color = '';

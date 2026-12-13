@@ -107,9 +107,11 @@ export function renderHtmlPreview(container, htmlContent) {
     iframe.srcdoc = htmlContent;
     iframe.style.width = '100%';
     iframe.style.height = '400px';
-    iframe.style.border = '1px solid var(--ccs-border, #333)';
+    iframe.style.border = '1px solid var(--ccs-border)';
     iframe.style.borderRadius = '8px';
-    iframe.style.backgroundColor = '#1a1a2e';
+    // Background stays white (style.css .ccs-html-preview-frame): user HTML
+    // without its own colors renders with the browser's black default text.
+    iframe.style.backgroundColor = '#ffffff';
 
     container.appendChild(iframe);
 

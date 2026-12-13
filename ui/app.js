@@ -35,7 +35,6 @@ let _isMobile = false;
 let _activeTab = 'concept';
 let _activeMobileTab = 'chat';
 let _defaultWelcomeHtml = null;
-let _themeSyncObserver = null;  // MutationObserver for live theme sync
 let _isWideMode = false;        // Priority 3.4: Split-screen workspace state
 const MOBILE_BREAKPOINT = 768;
 
@@ -225,7 +224,7 @@ export function closeStudio() {
     if (window_el) window_el.style.display = 'none';
     _isOpen = false;
 
-    // Stop theme sync observer
+    // Clear the theme sync flag
     _stopThemeSync();
 
     // Force-save session before closing
@@ -814,7 +813,7 @@ function _showAuditModal(report) {
     document.getElementById('ccs_audit_overlay')?.remove();
 
     const { issues, stats, score } = report;
-    const scoreColor = score >= 80 ? 'var(--ccs-success)' : score >= 50 ? '#f0a500' : 'var(--ccs-error)';
+    const scoreColor = score >= 80 ? 'var(--ccs-success-text)' : score >= 50 ? 'var(--ccs-warning-text)' : 'var(--ccs-error-text)';
 
     const issueHtml = issues.length === 0
         ? '<div class="ccs-audit-pass"><i class="fa-solid fa-circle-check"></i> All checks passed!</div>'
@@ -840,8 +839,8 @@ function _showAuditModal(report) {
         <div class="ccs-audit-score-row">
             <div class="ccs-audit-score" style="color:${scoreColor}">${score}<span class="ccs-audit-score-suffix">/100</span></div>
             <div class="ccs-audit-stat-grid">
-                <div class="ccs-audit-stat"><span style="color:var(--ccs-error)">${stats.errors}</span> errors</div>
-                <div class="ccs-audit-stat"><span style="color:#f0a500">${stats.warnings}</span> warnings</div>
+                <div class="ccs-audit-stat"><span style="color:var(--ccs-error-text)">${stats.errors}</span> errors</div>
+                <div class="ccs-audit-stat"><span style="color:var(--ccs-warning-text)">${stats.warnings}</span> warnings</div>
                 <div class="ccs-audit-stat"><span>${stats.infos}</span> info</div>
                 <div class="ccs-audit-stat"><span>${stats.totalFields}</span> fields</div>
                 <div class="ccs-audit-stat"><span>${stats.loreEntries}</span> lore entries</div>
@@ -1083,7 +1082,7 @@ function _renderCardTab() {
     ccsTokenMap['_lorebook'] = 0;
 
     const _calcBudgetColor = (total) =>
-        total < WARN_AMBER ? 'var(--ccs-success)' : total < WARN_RED ? 'var(--ccs-warning)' : 'var(--ccs-error)';
+        total < WARN_AMBER ? 'var(--ccs-success-text)' : total < WARN_RED ? 'var(--ccs-warning-text)' : 'var(--ccs-error-text)';
 
     const segmentTotals = SEGMENT_FIELDS.map(seg => ({
         ...seg,
@@ -1867,129 +1866,50 @@ function _applyWideMode() {
 // ─── Theme Sync (Priority 1.4) ────────────────────────────────────────────────
 
 /**
- * Map SillyTavern CSS custom properties to CCS variables.
- * This runs once on open and re-runs whenever ST changes its theme class.
- * Only runs if user hasn't disabled theme sync in settings.
+ * Theme sync. The palette in style.css derives every CCS color from
+ * SillyTavern's SmartTheme variables (--SmartThemeBodyColor is the TEXT color,
+ * --SmartThemeBlurTintColor the surface), so the Studio follows the active
+ * theme live with no JS. All this does is honour the "Sync with ST theme"
+ * setting: when it is off, data-ccs-theme="builtin" on <html> switches
+ * style.css back to the fixed dark palette.
+ *
+ * The previous version copied --SmartThemeBodyColor into the CCS background
+ * variables, which painted light text on light panels in dark themes.
  */
 function _applyThemeSync() {
-    const overlay = el('ccs_window');
-    if (!overlay) return;
-
-    // Check if theme sync is enabled (default: true)
+    let enabled = true;
     try {
         const ext = SillyTavern?.getContext?.()?.extensionSettings?.CharCardStudio;
-        if (ext && ext.themeSync === false) {
-            console.log('[CCS] Theme sync disabled by user setting');
-            return;
-        }
-    } catch (_) { /* no settings — proceed with sync */ }
+        if (ext && ext.themeSync === false) enabled = false;
+    } catch (_) { /* no settings — keep sync on */ }
 
-    _doThemeSync(overlay);
-
-    // Watch for ST theme changes (ST adds classes like 'theme-*' to <html> or <body>)
-    if (!_themeSyncObserver && typeof MutationObserver !== 'undefined') {
-        _themeSyncObserver = new MutationObserver(() => {
-            if (_isOpen) _doThemeSync(overlay);
-        });
-        _themeSyncObserver.observe(document.documentElement, {
-            attributes: true,
-            attributeFilter: ['class', 'data-theme'],
-        });
-        _themeSyncObserver.observe(document.body, {
-            attributes: true,
-            attributeFilter: ['class'],
-        });
-    }
-}
-
-/**
- * Actually read ST CSS variables and apply them to the CCS overlay.
- * @param {HTMLElement} overlay
- */
-function _doThemeSync(overlay) {
-    const computed = getComputedStyle(document.documentElement);
-
-    // ST variable → CCS variable mapping.
-    // Priority: ST's SmartTheme vars (most reliable) → generic ST vars → fallbacks.
-    // Multiple names tried in order — first non-empty value wins.
-    const readVar = (...names) => {
-        for (const name of names) {
-            const val = computed.getPropertyValue(name)?.trim();
-            if (val) return val;
-        }
-        return null;
-    };
-
-    const map = [
-        // ── Backgrounds ──────────────────────────────────────────────────────
-        // SmartThemeBodyColor = the main body/chat bg. Use as our deepest bg.
-        ['--ccs-bg-primary',
-            readVar('--SmartThemeBodyColor', '--main-bg-darker', '--color-bg-base', '--bg-darker')],
-        // BlurTintColor = the slightly lighter tinted overlay color. Good for panels.
-        ['--ccs-bg-secondary',
-            readVar('--SmartThemeBlurTintColor', '--main-bg', '--color-bg-surface', '--bg')],
-        // Lighter still for cards/tabs
-        ['--ccs-bg-tertiary',
-            readVar('--SmartThemeBodyColor', '--main-bg-lighter', '--color-bg-elevated')],
-        // Input backgrounds tend to be darker
-        ['--ccs-bg-input',
-            readVar('--SmartThemeBodyColor', '--input-bg', '--color-input-bg', '--bg-input')],
-
-        // ── Text ─────────────────────────────────────────────────────────────
-        // SmartThemeFontColor = main readable text
-        ['--ccs-text-primary',
-            readVar('--SmartThemeFontColor', '--white-text', '--color-text-primary', '--text-color')],
-        ['--ccs-text-secondary',
-            readVar('--SmartThemeFontColor', '--text-subdued', '--color-text-secondary')],
-        ['--ccs-text-muted',
-            readVar('--text-muted', '--color-text-tertiary')],
-
-        // ── Accent ────────────────────────────────────────────────────────────
-        // SmartThemeEmColor = emphasis/accent color (links, active items)
-        ['--ccs-accent',
-            readVar('--SmartThemeEmColor', '--active-option-color', '--color-accent', '--accent-color')],
-
-        // ── Borders ──────────────────────────────────────────────────────────
-        ['--ccs-border',
-            readVar('--separator-color', '--color-border', '--border-color')],
-    ];
-
-    let appliedCount = 0;
-    for (const [ccsVar, stVal] of map) {
-        if (stVal) {
-            overlay.style.setProperty(ccsVar, stVal);
-            appliedCount++;
-        }
-    }
-
-    if (appliedCount > 0) {
-        overlay.setAttribute('data-ccs-theme', 'synced');
-        console.log(`[CCS] Theme sync applied ${appliedCount} ST variable overrides`);
+    _clearLegacyThemeOverrides();
+    if (enabled) {
+        document.documentElement.removeAttribute('data-ccs-theme');
     } else {
-        overlay.removeAttribute('data-ccs-theme');
-        console.log('[CCS] Theme sync: no ST variables found, using CCS built-in dark theme');
+        document.documentElement.setAttribute('data-ccs-theme', 'builtin');
     }
 }
 
+/** Remove the per-overlay variable overrides older versions set inline. */
+function _clearLegacyThemeOverrides() {
+    const overlay = el('ccs_window');
+    if (!overlay) return;
+    overlay.removeAttribute('data-ccs-theme');
+    [
+        '--ccs-bg-primary', '--ccs-bg-secondary', '--ccs-bg-tertiary', '--ccs-bg-input',
+        '--ccs-text-primary', '--ccs-text-secondary', '--ccs-text-muted',
+        '--ccs-accent', '--ccs-border',
+    ].forEach(v => overlay.style.removeProperty(v));
+}
+
 /**
- * Stop the theme sync observer. Called on closeStudio().
+ * Called on closeStudio(): drop the builtin-palette flag so nothing CCS-related
+ * lingers on <html> while the Studio is closed.
  */
 function _stopThemeSync() {
-    if (_themeSyncObserver) {
-        _themeSyncObserver.disconnect();
-        _themeSyncObserver = null;
-    }
-    // Reset any applied overrides so next open starts fresh
-    const overlay = el('ccs_window');
-    if (overlay) {
-        overlay.removeAttribute('data-ccs-theme');
-        // Clear inline style overrides (theme sync vars only)
-        [
-            '--ccs-bg-primary', '--ccs-bg-secondary', '--ccs-bg-tertiary', '--ccs-bg-input',
-            '--ccs-text-primary', '--ccs-text-secondary', '--ccs-text-muted',
-            '--ccs-accent', '--ccs-border',
-        ].forEach(v => overlay.style.removeProperty(v));
-    }
+    document.documentElement.removeAttribute('data-ccs-theme');
+    _clearLegacyThemeOverrides();
 }
 
 

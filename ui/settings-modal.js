@@ -194,6 +194,9 @@ function _bindEvents() {
                     ctx.saveSettingsDebounced?.();
                 }
             } catch (_) { /* ok */ }
+            // Apply right away: style.css reads this flag (see "Theme palette").
+            if (enabled) document.documentElement.removeAttribute('data-ccs-theme');
+            else document.documentElement.setAttribute('data-ccs-theme', 'builtin');
             showToast(`Theme sync ${enabled ? 'enabled' : 'disabled'}`, 'info', 2000);
         });
     }

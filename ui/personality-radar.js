@@ -28,11 +28,13 @@ const LEVELS = 4;             // Number of concentric rings
 const HANDLE_RADIUS = 7;
 const DRAG_ZONE = HANDLE_RADIUS + 8; // Hit area for dragging
 
-const FILL_COLOR = 'var(--ccs-accent, #7c5cfc)';
+// Fallback attribute colors only: SVG presentation attributes can't hold var(),
+// so style.css (.ccs-radar-grid / -spoke / -polygon) applies the theme colors.
+const FILL_COLOR = '#7c5cbf';
 const FILL_OPACITY = '0.25';
-const STROKE_COLOR = 'var(--ccs-accent, #7c5cfc)';
-const GRID_COLOR = 'rgba(255,255,255,0.08)';
-const AXIS_COLOR = 'rgba(255,255,255,0.15)';
+const STROKE_COLOR = '#7c5cbf';
+const GRID_COLOR = 'rgba(128,128,128,0.25)';
+const AXIS_COLOR = 'rgba(128,128,128,0.4)';
 
 // ─── Radar Entry Point ────────────────────────────────────────────────────────
 
@@ -76,6 +78,7 @@ export function renderRadarChart(containerEl, matrix, onChange) {
         const pts = _getPolygonPoints(AXES.map(() => r));
         const poly = _svgEl('polygon', {
             points: pts,
+            class: 'ccs-radar-grid',
             fill: 'none',
             stroke: GRID_COLOR,
             'stroke-width': '1',
@@ -91,6 +94,7 @@ export function renderRadarChart(containerEl, matrix, onChange) {
         const line = _svgEl('line', {
             x1: CENTER, y1: CENTER,
             x2: x2.toFixed(1), y2: y2.toFixed(1),
+            class: 'ccs-radar-spoke',
             stroke: AXIS_COLOR,
             'stroke-width': '1',
         });
