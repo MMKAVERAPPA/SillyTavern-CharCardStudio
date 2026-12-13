@@ -8,6 +8,7 @@
 
 import { getLorebookEntries } from './lorebook.js';
 import { countTokensSync } from './token-utils.js';
+import { getRawCardFields } from './st-context.js';
 
 // ─── Constants ──────────────────────────────────────────────────────────────
 
@@ -216,7 +217,7 @@ export function calculateStarRating(session, cardFields) {
   if (!cardFields) {
     try {
       const ctx = SillyTavern?.getContext?.();
-      cardFields = ctx?.getCharacterCardFields?.() || {};
+      cardFields = getRawCardFields(ctx) || {};
     } catch {
       cardFields = {};
     }

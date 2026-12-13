@@ -8,7 +8,7 @@
  */
 
 import { getSession, updateSession, hashString } from './session.js';
-import { getCtx } from './st-context.js'; // Bug E: was '../index.js' — broke circular chain
+import { getCtx, getRawCardFields } from './st-context.js'; // Bug E: was '../index.js' — broke circular chain
 import { updatePillar, addWorldPillar, markPillarDoneByField, calculateProgress } from './pillars.js';
 import { getLorebookEntries, createLorebookEntry, updateLorebookEntry, deleteLorebookEntry, getLorebookTokenBudget } from './lorebook.js';
 import { enqueueCheck } from './background.js';
@@ -334,7 +334,7 @@ async function toolReadField(params) {
   const ctx = getCtx();
   if (!ctx) return { result: 'Error: SillyTavern context not available.' };
 
-  const cardFields = ctx.getCharacterCardFields?.();
+  const cardFields = getRawCardFields(ctx);
   if (!cardFields) return { result: 'Error: No character loaded.' };
 
   const readAll = fields.includes('all');
@@ -744,7 +744,7 @@ export async function applyDraftToCard(draftId) {
 
   // Push the current value to history before applying the draft
   try {
-    const stFields = ctx.getCharacterCardFields() || {};
+    const stFields = getRawCardFields(ctx) || {};
     const stKey = Object.keys(ST_READ_TO_CCS).find(k => ST_READ_TO_CCS[k] === draft.field);
     let currentValue = '';
     if (draft.field === 'alternate_greetings') {
@@ -840,12 +840,21 @@ export async function applyDraftToCard(draftId) {
     // Refresh ST's in-memory character data so the editor shows the update
     try {
         const refreshCtx = SillyTavern.getContext();
-        await refreshCtx.getOneCharacter(char.avatar);
+        // getOneCharacter is only exposed on getContext() since ST 1.16; reload all otherwise.
+        if (typeof refreshCtx.getOneCharacter === 'function') await refreshCtx.getOneCharacter(char.avatar);
+        else await refreshCtx.getCharacters?.();
         // Notify ST UI that the character was edited
-        if (refreshCtx.eventSource && refreshCtx.event_types) {
-            await refreshCtx.eventSource.emit(refreshCtx.event_types.CHARACTER_EDITED, {
-                detail: { id: refreshCtx.this_chid, character: refreshCtx.characters[refreshCtx.this_chid] }
+        if (refreshCtx.eventSource && (refreshCtx.eventTypes || refreshCtx.event_types)) {
+            // this_chid is not part of getContext(); characterId is the same index.
+            const chid = refreshCtx.characterId;
+            await refreshCtx.eventSource.emit((refreshCtx.eventTypes || refreshCtx.event_types).CHARACTER_EDITED, {
+                detail: { id: chid, character: refreshCtx.characters[chid] }
             });
+        }
+        // Re-render ST's character editor so its stale form can't autosave over the merge
+        // (same as ST's own /char-update: select_selected_character via selectCharacterById).
+        if (typeof refreshCtx.selectCharacterById === 'function' && String(refreshCtx.characterId) === String(charId)) {
+            await refreshCtx.selectCharacterById(charId, { switchMenu: false });
         }
         console.log('[CCS] ST character data refreshed after apply');
     } catch (refreshErr) {
@@ -903,7 +912,7 @@ export async function saveFieldDirect(fieldName, content, greetingIndex = null) 
 
   try {
     // 1. Get current value and push to history
-    const stFields = ctx.getCharacterCardFields() || {};
+    const stFields = getRawCardFields(ctx) || {};
     const stKey = Object.keys(ST_READ_TO_CCS).find(k => ST_READ_TO_CCS[k] === fieldName);
     let currentValue = '';
     if (fieldName === 'alternate_greetings') {
@@ -985,11 +994,20 @@ export async function saveFieldDirect(fieldName, content, greetingIndex = null) 
     // 3. Refresh ST character data
     try {
         const refreshCtx = SillyTavern.getContext();
-        await refreshCtx.getOneCharacter(char.avatar);
-        if (refreshCtx.eventSource && refreshCtx.event_types) {
-            await refreshCtx.eventSource.emit(refreshCtx.event_types.CHARACTER_EDITED, {
-                detail: { id: refreshCtx.this_chid, character: refreshCtx.characters[refreshCtx.this_chid] }
+        // getOneCharacter is only exposed on getContext() since ST 1.16; reload all otherwise.
+        if (typeof refreshCtx.getOneCharacter === 'function') await refreshCtx.getOneCharacter(char.avatar);
+        else await refreshCtx.getCharacters?.();
+        if (refreshCtx.eventSource && (refreshCtx.eventTypes || refreshCtx.event_types)) {
+            // this_chid is not part of getContext(); characterId is the same index.
+            const chid = refreshCtx.characterId;
+            await refreshCtx.eventSource.emit((refreshCtx.eventTypes || refreshCtx.event_types).CHARACTER_EDITED, {
+                detail: { id: chid, character: refreshCtx.characters[chid] }
             });
+        }
+        // Re-render ST's character editor so its stale form can't autosave over the merge
+        // (same as ST's own /char-update: select_selected_character via selectCharacterById).
+        if (typeof refreshCtx.selectCharacterById === 'function' && String(refreshCtx.characterId) === String(charId)) {
+            await refreshCtx.selectCharacterById(charId, { switchMenu: false });
         }
     } catch (refreshErr) {
         console.warn('[CCS] Could not refresh ST data after direct save:', refreshErr);
@@ -1360,7 +1378,7 @@ async function toolSemanticSearch(params) {
 
   // ── Search card fields ────────────────────────────────────────────────────
   try {
-    const fields = ctx?.getCharacterCardFields?.();
+    const fields = getRawCardFields(ctx);
     if (fields) {
       const fieldMap = {
         description: fields.description,
@@ -1598,7 +1616,7 @@ async function toolGenerateAvatarPrompt(params) {
   // Bug B fix: session.cardFields doesn't exist. Read from ST context instead
   // (same pattern used by toolReadField, toolWriteField, etc.)
   const _ctx = getCtx();
-  const _cardFields = _ctx?.getCharacterCardFields?.() || {};
+  const _cardFields = getRawCardFields(_ctx) || {};
   const description   = _cardFields.description || '';
   const personality   = _cardFields.personality || '';
   const brief         = session?.conceptBrief || '';

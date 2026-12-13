@@ -296,8 +296,9 @@ async function _updateStorageInfo() {
         let totalSize = 0;
 
         // localforage is globally available in ST
-        if (typeof localforage !== 'undefined') {
-            const store = localforage.createInstance({ name: 'SillyTavern_CharCardStudio', storeName: 'sessions' });
+        const lf = globalThis.localforage ?? SillyTavern?.libs?.localforage;
+        if (lf) {
+            const store = lf.createInstance({ name: 'SillyTavern_CharCardStudio', storeName: 'sessions' });
             const keys = await store.keys();
             count = keys.length;
 
@@ -377,8 +378,9 @@ async function _importSession(e) {
 
         // Import: use loadSession's path to restore the session
         // We write the data directly to the storage and reload
-        if (typeof localforage !== 'undefined') {
-            const store = localforage.createInstance({ name: 'SillyTavern_CharCardStudio', storeName: 'sessions' });
+        const lf = globalThis.localforage ?? SillyTavern?.libs?.localforage;
+        if (lf) {
+            const store = lf.createInstance({ name: 'SillyTavern_CharCardStudio', storeName: 'sessions' });
             const key = `session_${data.characterAvatar || data.characterName || 'import'}`;
             await store.setItem(key, data);
 
@@ -449,8 +451,9 @@ async function _clearAllSessions() {
     }
 
     try {
-        if (typeof localforage !== 'undefined') {
-            const store = localforage.createInstance({ name: 'SillyTavern_CharCardStudio', storeName: 'sessions' });
+        const lf = globalThis.localforage ?? SillyTavern?.libs?.localforage;
+        if (lf) {
+            const store = lf.createInstance({ name: 'SillyTavern_CharCardStudio', storeName: 'sessions' });
             await store.clear();
             resetCurrentSession();
             showToast('All sessions deleted.', 'success');

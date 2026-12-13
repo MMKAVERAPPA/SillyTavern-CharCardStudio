@@ -315,12 +315,14 @@ export function initSessionManager() {
         return;
     }
 
-    if (typeof window.localforage === 'undefined') {
+    // window.localforage is a legacy shim; SillyTavern.libs is the supported export.
+    const lf = window.localforage ?? SillyTavern?.libs?.localforage;
+    if (!lf) {
         console.error('[CCS] localforage not available — session persistence disabled');
         return;
     }
 
-    store = window.localforage.createInstance({
+    store = lf.createInstance({
         name: STORE_NAME,
         storeName: 'sessions',
         description: 'CharCardStudio session data',

@@ -17,6 +17,7 @@ import { countTokensSync, countTokensForFields } from '../core/token-utils.js';
 import { adaptPanelForMode, getWelcomeForMode, getChipsForMode, isModeBlocked } from './mode-panel.js';
 import { showToast } from './toast.js';
 import { openSettings } from './settings-modal.js';
+import { getRawCardFields } from '../core/st-context.js';
 import { saveFieldDirect } from '../core/tools.js';
 import { getFieldHistory, buildFieldDiffHtml } from '../core/field-history.js';
 import { sendMessage, triggerAIReview } from './chat.js';
@@ -853,7 +854,7 @@ function _renderCardTab() {
     }
 
     const ctx = SillyTavern?.getContext?.();
-    const fields = ctx?.getCharacterCardFields?.() || {};
+    const fields = getRawCardFields(ctx) || {};
 
     const FIELD_LABELS = {
         description: 'Description',

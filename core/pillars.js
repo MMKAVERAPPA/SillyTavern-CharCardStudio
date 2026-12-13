@@ -5,6 +5,7 @@
  */
 
 import { getSession, updateSession } from './session.js';
+import { getRawCardFields } from './st-context.js';
 
 // ─── Structural Pillar Definitions ───────────────────────────────────────────
 
@@ -237,7 +238,7 @@ export function syncPillarsWithCard() {
     if (!session?.pillarStates) return;
 
     const ctx = SillyTavern?.getContext?.();
-    const fields = ctx?.getCharacterCardFields?.();
+    const fields = getRawCardFields(ctx);
     if (!fields) return;
 
     // Map ST field keys to CCS field names

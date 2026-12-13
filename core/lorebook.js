@@ -63,16 +63,27 @@ async function _fetchBook(bookName) {
     }
 
     try {
-        const resp = await fetch('/api/worldinfo/get', {
-            method: 'POST',
-            headers: _getHeaders(),
-            body: JSON.stringify({ name: bookName }),
-        });
-        if (!resp.ok) {
-            console.error(`[CCS] fetchBook "${bookName}" HTTP ${resp.status}`);
-            return null;
+        let data;
+        const ctx = SillyTavern?.getContext?.();
+        if (typeof ctx?.loadWorldInfo === 'function') {
+            // Read through ST's worldInfoCache (returns a clone) so pending ST-side edits are seen.
+            data = await ctx.loadWorldInfo(bookName);
+            if (!data) {
+                console.error(`[CCS] fetchBook "${bookName}" not found`);
+                return null;
+            }
+        } else {
+            const resp = await fetch('/api/worldinfo/get', {
+                method: 'POST',
+                headers: _getHeaders(),
+                body: JSON.stringify({ name: bookName }),
+            });
+            if (!resp.ok) {
+                console.error(`[CCS] fetchBook "${bookName}" HTTP ${resp.status}`);
+                return null;
+            }
+            data = await resp.json();
         }
-        const data = await resp.json();
         if (!data.entries) data.entries = {};
         data._ts = Date.now();
         _wiCache[bookName] = data;
@@ -97,14 +108,22 @@ async function _saveBook(bookName, bookData) {
     if (!dataToSave.entries) dataToSave.entries = {};
 
     try {
-        const resp = await fetch('/api/worldinfo/edit', {
-            method: 'POST',
-            headers: _getHeaders(),
-            body: JSON.stringify({ name: bookName, data: dataToSave }),
-        });
-        if (!resp.ok) {
-            console.error(`[CCS] saveBook "${bookName}" HTTP ${resp.status}`);
-            return false;
+        const ctx = SillyTavern?.getContext?.();
+        if (typeof ctx?.saveWorldInfo === 'function') {
+            // Save through ST so its worldInfoCache is updated and WORLDINFO_UPDATED fires.
+            // A raw /api/worldinfo/edit leaves ST's cache stale: prompts and the WI editor keep
+            // the old entries, and the next ST-side save of this book overwrites our changes.
+            await ctx.saveWorldInfo(bookName, dataToSave, true);
+        } else {
+            const resp = await fetch('/api/worldinfo/edit', {
+                method: 'POST',
+                headers: _getHeaders(),
+                body: JSON.stringify({ name: bookName, data: dataToSave }),
+            });
+            if (!resp.ok) {
+                console.error(`[CCS] saveBook "${bookName}" HTTP ${resp.status}`);
+                return false;
+            }
         }
     } catch (e) {
         console.error(`[CCS] saveBook "${bookName}" error:`, e);
@@ -162,6 +181,8 @@ export async function createWorldInfoBook(name) {
         });
         if (!resp.ok) return { success: false, error: `Server error: ${resp.status}` };
         console.log(`[CCS] Created lorebook: "${bookName}"`);
+        // Let ST pick up the new file (world_names, WI dropdowns, editor reloads)
+        try { await SillyTavern?.getContext?.()?.updateWorldInfoList?.(); } catch (_) { /* optional */ }
         return { success: true };
     } catch (e) {
         return { success: false, error: e.message };
